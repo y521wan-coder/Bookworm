@@ -1,0 +1,17 @@
+[Unit]
+Description=Feichuan Reader update server
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/update-server
+EnvironmentFile=/etc/update-server.env
+ExecStart=/opt/update-server-venv/bin/gunicorn project.wsgi:application --bind 127.0.0.1:8765 --workers 2 --timeout 120
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

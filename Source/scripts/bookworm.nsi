@@ -7,7 +7,7 @@ ManifestSupportedOS all
 XPStyle on
 Name "$%IAPP_DISPLAY_NAME%"
 BrandingText "$%IAPP_DISPLAY_NAME% $%IAPP_VERSION%"
-OutFile "$%IAPP_DISPLAY_NAME%-$%IAPP_VERSION%-$%IAPP_ARCH%-setup.exe"
+OutFile "$%IAPP_DISPLAY_NAME%-Setup-$%IAPP_VERSION%.exe"
 InstallDir "$PROGRAMFILES\Bookworm"
 InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\$%IAPP_NAME%" "InstallLocation"
 RequestExecutionLevel admin

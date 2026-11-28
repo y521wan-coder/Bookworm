@@ -121,6 +121,7 @@ scripts/builder/assets/bookworm.bmp
 scripts/builder/assets/bookworm.ico
 scripts/Bookworm*.exe
 scripts/*-setup.exe
+scripts/*-Setup-*.exe
 scripts/Bookworm*.bundle
 scripts/Bookworm*.zip
 scripts/release-info.json
@@ -135,3 +136,6 @@ download_converter/**/bin/
 download_converter/**/obj/
 download_converter/worker/build/
 download_converter/worker/dist/
+update_server/db.sqlite3
+update_server/media/
+update_server/static/

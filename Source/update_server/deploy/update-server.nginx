@@ -1,0 +1,27 @@
+server {
+    listen 80;
+    listen [::]:80;
+    server_name update.327802521.xyz;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name update.327802521.xyz;
+    ssl_certificate /etc/nginx/ssl/327802521.xyz/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/327802521.xyz/privkey.pem;
+    client_max_body_size 600m;
+
+    location /static/ {
+        alias /opt/update-server/static/;
+    }
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_read_timeout 180s;
+        proxy_buffering off;
+    }
+}

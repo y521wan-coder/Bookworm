@@ -122,7 +122,7 @@ class MediaPlayerDialog(wx.Dialog):
     """Single-file player for online music and forum attachments."""
 
     def __init__(self, parent, path, title="内置播放器", next_track=None):
-        super().__init__(parent, title=title, size=(530, 190))
+        super().__init__(parent, title=title, size=(530, 125))
         self.path = Path(path)
         self.next_track = next_track
         self.player = LibVlcPlayer(self._finished, self._failed)
@@ -131,9 +131,6 @@ class MediaPlayerDialog(wx.Dialog):
         layout = wx.BoxSizer(wx.VERTICAL)
         self.status = wx.StaticText(panel, label=f"正在播放：{self.path.name}")
         layout.Add(self.status, 0, wx.EXPAND | wx.ALL, 12)
-        self.control = wx.Button(panel, label="播放控制：上下调音量，左右跳播，空格暂停或继续，菜单键打开选项")
-        self.control.SetName("播放控制")
-        layout.Add(self.control, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
         close = wx.Button(panel, wx.ID_CLOSE, "关闭播放器")
         layout.Add(close, 0, wx.ALIGN_RIGHT | wx.ALL, 12)
         panel.SetSizer(layout)
@@ -141,12 +138,12 @@ class MediaPlayerDialog(wx.Dialog):
         outer.Add(panel, 1, wx.EXPAND)
         self.SetSizer(outer)
         self.Bind(wx.EVT_CHAR_HOOK, self._key)
-        self.control.Bind(wx.EVT_CONTEXT_MENU, self._menu)
+        close.Bind(wx.EVT_CONTEXT_MENU, self._menu)
         close.Bind(wx.EVT_BUTTON, lambda event: self.Close())
         self.Bind(wx.EVT_CLOSE, self._close)
         if not self.player.Load(self.path) or not self.player.Play():
             self.status.SetLabel("无法播放此文件。")
-        self.control.SetFocus()
+        close.SetFocus()
 
     def _key(self, event):
         if event.HasAnyModifiers():

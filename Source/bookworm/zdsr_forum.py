@@ -38,10 +38,10 @@ REQUEST_TIMEOUT = (10, 30)
 FORUM_SECTIONS = {
     "分类排行": ("最新主题", "最新回复", "抢沙发", "热门回复", "精华主题"),
     "板块大厅": (
-        "争渡公告", "使用交流", "教程", "反馈", "资源分享", "聊吧", "信息发布", "视障热线"
+        "使用交流", "教程", "反馈", "资源分享", "聊吧", "信息发布", "视障热线"
     ),
 }
-FORUM_HOME_ITEMS = ("分类排行", "板块大厅", "个人中心", "争渡足迹")
+FORUM_HOME_ITEMS = ("分类排行", "板块大厅", "个人中心", "争渡足迹", "争渡公告")
 PERSONAL_ITEMS = ("我发表的主题", "我参与的主题", "我的关注", "我的粉丝", "消息")
 
 try:
@@ -76,6 +76,7 @@ class ForumPage:
     url: str
     links: tuple[ForumLink, ...]
     posts: tuple["ForumPost", ...] = ()
+    pinned_threads: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,10 @@ class ForumPost:
     links: tuple[ForumLink, ...]
     reply_url: str = ""
     edit_url: str = ""
+
+
+def _post_author(heading):
+    return re.sub(r"^\s*\d+楼\s*", "", heading).strip() or heading
 
 
 def _find_named_link(label, *pages):
@@ -136,12 +141,13 @@ def prioritize_forum_topics(page):
     topics = tuple(
         link for link in page.links
         if is_thread_url(link.url)
+        and (urlparse(page.url).path == "/forum/1" or link.url not in page.pinned_threads)
         and not (
             link.label.strip().isdigit()
             and "page" in parse_qs(urlparse(link.url).query)
         )
     )
-    if not topics:
+    if not topics and not page.pinned_threads:
         return page
     paging = make_page_navigation(page)
     return ForumPage(page.title, page.text, page.url, topics + paging, page.posts)
@@ -332,6 +338,10 @@ class ZdsrForumClient:
         title = soup.title.get_text(" ", strip=True) if soup.title else "争渡论坛"
         title = title.removesuffix("- 争渡网").strip() or "争渡论坛"
         main = soup.select_one("#body") or soup.body or soup
+        pinned_threads = tuple(dict.fromkeys(
+            url for subject in main.select(".subject:has(.icon-top-3) a.subject_link[href]")
+            if (url := cls._same_origin_url(subject["href"], response.url))
+        ))
         posts = []
         for post in main.select(".post"):
             heading = post.select_one(".post-meta")
@@ -398,6 +408,7 @@ class ZdsrForumClient:
             url=response.url,
             links=tuple(links),
             posts=tuple(posts),
+            pinned_threads=pinned_threads,
         )
 
     def search(self, keyword):
@@ -453,9 +464,18 @@ class ZdsrForumClient:
             response.raise_for_status()
         except requests.RequestException as exc:
             raise ForumError("回复发送失败，请检查网络后再查看帖子，避免重复发送。") from exc
-        if not is_thread_url(response.url):
-            raise ForumError("网站未确认回复成功，请先刷新帖子检查，避免重复发送。")
-        return self.parse_page(response)
+        thread_url = urljoin(FORUM_URL, f"thread/{parse_qs(parsed.query)['tid'][0]}")
+        try:
+            thread = self.fetch(thread_url)
+            last_page = next((link.url for link in make_page_navigation(thread)
+                              if link.label == "到尾页"), "")
+            if last_page and last_page != thread.url:
+                thread = self.fetch(last_page)
+        except ForumError as exc:
+            raise ForumError("回复已发送，但暂时无法核对新楼层；请刷新帖子查看，避免重复发送。") from exc
+        if not any(message in post.text for post in thread.posts):
+            raise ForumError("网站未显示新回复，请刷新帖子检查，避免重复发送。")
+        return thread
 
     def _thread_form(self, board_url):
         if not self.authenticated:
@@ -957,16 +977,16 @@ class ZdsrForumDialog(wx.Dialog):
         show_page_text = not page.posts and not has_topic_list
         self.page_text.Show(show_page_text)
         self.link_list.Show(True)
-        self.link_list.SetName("楼层" if page.posts else "论坛项目")
+        self.link_list.SetName("帖子" if page.posts else "论坛项目")
         self.page_text.SetName("论坛页面正文")
         self.page_text.SetValue(page.text if show_page_text else "")
         self.page_text.SetInsertionPoint(0)
         summary_limit = 256 if self._post_view_mode == "classic" else 120
-        post_labels = [
-            f"{post.heading} {('简要：' if len(post.text) > summary_limit else '内容：')}{post.text[:summary_limit]}"
-            for post in page.posts
-        ]
-        self.link_list.Set(post_labels + [link.label for link in page.links])
+        post_labels = [f"{_post_author(post.heading)}：{post.text[:summary_limit]}" for post in page.posts]
+        labels = post_labels + [link.label for link in page.links]
+        if page.posts and is_thread_url(page.url):
+            labels.append("回复帖子")
+        self.link_list.Set(labels)
         self.back_button.Enable(True)
         if self.link_list.GetCount():
             self.link_list.SetSelection(min(max(selection, 0), self.link_list.GetCount() - 1))
@@ -992,8 +1012,8 @@ class ZdsrForumDialog(wx.Dialog):
         selected = self.link_list.GetSelection()
         if self._page and 0 <= selected < len(self._page.posts):
             post = self._page.posts[selected]
-            self.page_text.SetValue(f"{post.heading}\n\n{post.text}")
-            self.page_text.SetName(f"{post.heading} 正文")
+            self.page_text.SetValue(f"{_post_author(post.heading)}：{post.text}")
+            self.page_text.SetName("帖子正文")
             self.page_text.SetInsertionPoint(0)
             self.post_link_list.Set([link.label for link in post.links])
             if post.links:
@@ -1151,6 +1171,10 @@ class ZdsrForumDialog(wx.Dialog):
             return
         if selected < len(self._page.posts):
             self._show_selected_post()
+            return
+        if (is_thread_url(self._page.url)
+                and selected == len(self._page.posts) + len(self._page.links)):
+            self._on_reply_to_thread(_event)
             return
         link = self._page.links[selected - len(self._page.posts)]
         if link.url == "menu:pagejump":
@@ -1506,9 +1530,11 @@ class ZdsrForumDialog(wx.Dialog):
             title = self._page.posts[selected].heading
             body = self._page.posts[selected].text
             url = self._page.url
-        else:
+        elif selected < len(self._page.posts) + len(self._page.links):
             link = self._page.links[selected - len(self._page.posts)]
             title, body, url = link.label, link.label, link.url
+        else:
+            title, body, url = "回复帖子", "", self._page.url
         menu.AppendSeparator()
         for label, value in (("复制标题", title), ("复制内容", body), ("复制网址", url)):
             item = menu.Append(wx.ID_ANY, label)
@@ -1643,20 +1669,23 @@ class ZdsrForumDialog(wx.Dialog):
 
         def worker():
             try:
-                self.client.reply_to_post(reply_url, message)
+                page = self.client.reply_to_post(reply_url, message)
             except Exception as exc:
-                wx.CallAfter(self._finish_reply, operation_id, exc)
+                wx.CallAfter(self._finish_reply, operation_id, None, exc)
             else:
-                wx.CallAfter(self._finish_reply, operation_id, None)
+                wx.CallAfter(self._finish_reply, operation_id, page, None)
 
         threading.Thread(target=worker, name="zdsr-forum-reply", daemon=True).start()
 
-    def _finish_reply(self, operation_id, error):
+    def _finish_reply(self, operation_id, page, error):
         if not self._is_current(operation_id):
             return
         self._set_busy(False, "回复已提交。" if error is None else str(error))
         if error is None:
-            self._load_page(self._page.url, add_history=False)
+            self._finish_page(operation_id, page, None)
+            if page.posts:
+                self.link_list.SetSelection(len(page.posts) - 1)
+                self.link_list.SetFocus()
         else:
             wx.MessageBox(str(error), "指定回复", wx.OK | wx.ICON_ERROR, self)
 

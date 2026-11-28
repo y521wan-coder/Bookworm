@@ -193,6 +193,7 @@ def test_forum_home_and_section_menus_have_stable_accessible_order():
             zdsr_forum.ForumLink("最新回复", "https://www.zd.hk/replies.htm"),
             zdsr_forum.ForumLink("分类排行", "https://www.zd.hk/rank.htm"),
             zdsr_forum.ForumLink("最新主题", "https://www.zd.hk/latest.htm"),
+            zdsr_forum.ForumLink("争渡公告", "https://www.zd.hk/forum/1"),
         ),
     )
     home = zdsr_forum.make_forum_menu(page, "home")
@@ -200,10 +201,11 @@ def test_forum_home_and_section_menus_have_stable_accessible_order():
     boards = zdsr_forum.make_forum_menu(page, "板块大厅", page)
 
     assert [link.label for link in home.links] == list(zdsr_forum.FORUM_HOME_ITEMS)
+    assert home.links[-1].url == "https://www.zd.hk/forum/1"
     assert [link.label for link in ranking.links] == ["最新主题", "最新回复", "抢沙发", "热门回复", "精华主题"]
     assert ranking.links[0].url == "https://www.zd.hk/latest.htm"
     assert [link.label for link in boards.links] == list(zdsr_forum.FORUM_SECTIONS["板块大厅"])
-    assert boards.links[1].url == "https://www.zd.hk/forum-2-1.htm"
+    assert boards.links[0].url == "https://www.zd.hk/forum-2-1.htm"
 
 
 def test_board_page_prioritizes_topics_over_site_navigation():
@@ -237,6 +239,18 @@ def test_board_page_omits_numeric_thread_page_shortcuts_but_keeps_topics():
     assert [link.label for link in ordered.links] == ["主题一", "主题二", "6"]
 
 
+def test_global_announcements_only_appear_in_announcement_board():
+    html = ('<div id="body"><div class="subject"><a class="thread_icon">'
+            '<span class="icon-top-3"></span></a><a class="subject_link" '
+            'href="/thread/10">公告</a></div><a href="/thread/11">普通主题</a></div>')
+    board = zdsr_forum.ZdsrForumClient.parse_page(
+        FakeResponse(html, "https://www.zd.hk/forum/2"))
+    announcement = zdsr_forum.ZdsrForumClient.parse_page(
+        FakeResponse(html, "https://www.zd.hk/forum/1"))
+    assert [link.label for link in zdsr_forum.prioritize_forum_topics(board).links] == ["普通主题"]
+    assert [link.label for link in zdsr_forum.prioritize_forum_topics(announcement).links] == ["公告", "普通主题"]
+
+
 def test_real_forum_shape_extracts_floors_and_page_controls():
     page = zdsr_forum.ZdsrForumClient.parse_page(FakeResponse(
         '<html><title>主题</title><div id="body"><div class="post">'
@@ -268,7 +282,10 @@ def test_specific_reply_uses_selected_floor_form_without_app_secret():
     reply_url = "https://www.zd.hk/post-post.htm?fid=1&tid=12&pid=99"
     form_html = '<form action="post-post-fid-1-tid-12-pid-99.htm" method="post"><textarea name="message"></textarea></form>'
     session = FakeSession(
-        get_responses=[FakeResponse(form_html, reply_url)],
+        get_responses=[FakeResponse(form_html, reply_url), FakeResponse(
+            '<a href="/user-logout.htm">退出</a><div id="body"><div class="post">'
+            '<div class="post-meta">2楼 作者</div><div class="message">测试内容</div></div></div>',
+            "https://www.zd.hk/thread/12")],
         post_response=FakeResponse('<title>主题</title>', "https://www.zd.hk/thread/12"),
     )
     client = zdsr_forum.ZdsrForumClient(session=session)
@@ -278,6 +295,45 @@ def test_specific_reply_uses_selected_floor_form_without_app_secret():
         ("https://www.zd.hk/post-post-fid-1-tid-12-pid-99.htm",
          {"data": {"message": "测试内容"}, "timeout": zdsr_forum.REQUEST_TIMEOUT})
     ]
+
+
+def test_reply_accepts_post_endpoint_response_after_new_floor_appears_on_last_page():
+    reply_url = "https://www.zd.hk/post-post.htm?fid=2&tid=12&pid=0"
+    form = ('<form action="post-post-fid-2-tid-12-pid-0.htm" method="post">'
+            '<textarea name="message"></textarea></form>')
+    first = ('<a href="/user-logout.htm">退出</a><div id="body">'
+             '<a href="/thread/12?page=2">2</a></div>')
+    last = ('<a href="/user-logout.htm">退出</a><div id="body"><div class="post">'
+            '<div class="post-meta">30楼 新气象</div>'
+            '<div class="message">刚发出的回复</div></div></div>')
+    session = FakeSession(
+        get_responses=[FakeResponse(form, reply_url),
+                       FakeResponse(first, "https://www.zd.hk/thread/12"),
+                       FakeResponse(last, "https://www.zd.hk/thread/12?page=2")],
+        post_response=FakeResponse("提交完成", "https://www.zd.hk/post-post-fid-2-tid-12-pid-0.htm"),
+    )
+    client = zdsr_forum.ZdsrForumClient(session=session)
+    client.authenticated = True
+    page = client.reply_to_post(reply_url, "刚发出的回复")
+    assert page.url.endswith("page=2")
+    assert page.posts[0].text == "刚发出的回复"
+
+
+def test_reply_reports_unconfirmed_post_without_retrying_submission():
+    reply_url = "https://www.zd.hk/post-post.htm?fid=2&tid=12&pid=0"
+    form = ('<form action="post-post-fid-2-tid-12-pid-0.htm" method="post">'
+            '<textarea name="message"></textarea></form>')
+    session = FakeSession(
+        get_responses=[FakeResponse(form, reply_url), FakeResponse(
+            '<a href="/user-logout.htm">退出</a><div id="body">没有新楼层</div>',
+            "https://www.zd.hk/thread/12")],
+        post_response=FakeResponse("失败", "https://www.zd.hk/post-post-fid-2-tid-12-pid-0.htm"),
+    )
+    client = zdsr_forum.ZdsrForumClient(session=session)
+    client.authenticated = True
+    with pytest.raises(zdsr_forum.ForumError, match="未显示新回复"):
+        client.reply_to_post(reply_url, "刚发出的回复")
+    assert len(session.posts) == 1
 
 
 def test_specific_reply_rejects_mismatched_form_action():
@@ -528,10 +584,12 @@ def test_thread_opens_floor_list_then_full_post_then_returns_to_same_floor():
     zdsr_forum.ZdsrForumDialog._show_page(dialog, page)
     assert dialog.link_list.visible and not dialog.page_text.visible
     assert dialog.page_text.value == ""
-    assert len(dialog.link_list.items) == 2
+    assert len(dialog.link_list.items) == 3
     assert "第一楼完整内容" in dialog.link_list.items[0]
     assert dialog.link_list.focused
-    assert dialog.link_list.name == "楼层"
+    assert dialog.link_list.name == "帖子"
+    assert dialog.link_list.items[0].startswith("楼主：")
+    assert dialog.link_list.items[-1] == "回复帖子"
     dialog.Layout.assert_called_once_with()
     assert dialog._content_panel.layouts == 1
 
