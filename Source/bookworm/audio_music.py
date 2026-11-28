@@ -274,22 +274,12 @@ class AudioMusicDialog(wx.Dialog):
         categories = wx.Button(panel, label="按分类浏览")
         local_music = wx.Button(panel, label="本地音乐")
         artists = wx.Button(panel, label="按歌手浏览")
-        back = wx.Button(panel, label="返回上一级")
-        more = wx.Button(panel, label="更多")
-        for button in (categories, artists, back, more):
+        for button in (categories, artists):
             browse_row.Add(button, 0, wx.RIGHT, 8)
         layout.Add(browse_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         local_row = wx.BoxSizer(wx.HORIZONTAL)
         local_row.Add(local_music, 0)
         layout.Add(local_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        library_row = wx.BoxSizer(wx.HORIZONTAL)
-        my_list = wx.Button(panel, label="我的列表")
-        add = wx.Button(panel, label="加入我的列表")
-        remove = wx.Button(panel, label="从我的列表移除")
-        library_row.Add(my_list, 0, wx.RIGHT, 8)
-        library_row.Add(add, 0, wx.RIGHT, 8)
-        library_row.Add(remove)
-        layout.Add(library_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         self.results = wx.ListCtrl(panel, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
         self.results.SetName("歌曲列表")
         self.results.InsertColumn(0, "名称", width=340)
@@ -299,10 +289,8 @@ class AudioMusicDialog(wx.Dialog):
         self.status = wx.StaticText(panel, label="输入名称搜索；回车或双击试听。")
         layout.Add(self.status, 0, wx.ALL, 10)
         actions = wx.BoxSizer(wx.HORIZONTAL)
-        play = wx.Button(panel, label="试听（内置播放器）")
         download = wx.Button(panel, label="下载到本地...")
         close = wx.Button(panel, wx.ID_CLOSE, "关闭")
-        actions.Add(play, 0, wx.RIGHT, 8)
         actions.Add(download, 0, wx.RIGHT, 8)
         actions.AddStretchSpacer()
         actions.Add(close)
@@ -313,17 +301,11 @@ class AudioMusicDialog(wx.Dialog):
         self.SetSizer(outer)
         self._refresh_sources()
         imp.Bind(wx.EVT_BUTTON, self._import)
-        my_list.Bind(wx.EVT_BUTTON, lambda event: self._open_library())
-        add.Bind(wx.EVT_BUTTON, self._add_to_library)
-        remove.Bind(wx.EVT_BUTTON, self._remove_from_library)
         search.Bind(wx.EVT_BUTTON, self._search)
         categories.Bind(wx.EVT_BUTTON, self._open_categories)
         local_music.Bind(wx.EVT_BUTTON, self._open_local_music)
         artists.Bind(wx.EVT_BUTTON, self._open_artists)
-        back.Bind(wx.EVT_BUTTON, lambda event: self._back())
-        more.Bind(wx.EVT_BUTTON, lambda event: self._more())
         self.keyword.Bind(wx.EVT_TEXT_ENTER, self._search)
-        play.Bind(wx.EVT_BUTTON, lambda event: self._audio(True))
         download.Bind(wx.EVT_BUTTON, lambda event: self._audio(False))
         self.results.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda event: self._activate_item())
         self.results.Bind(wx.EVT_CHAR_HOOK, self._on_list_key)
@@ -349,13 +331,24 @@ class AudioMusicDialog(wx.Dialog):
         event.Skip()
 
     def _show_song_menu(self, event):
-        if self.entries or self.results.GetFirstSelected() < 0 or not self.songs:
-            event.Skip()
-            return
         menu = wx.Menu()
-        for label, mode in (("从当前歌曲连续播放", "sequential"), ("随机播放当前歌单", "random")):
-            item = menu.Append(wx.ID_ANY, label)
-            menu.Bind(wx.EVT_MENU, lambda evt, value=mode: self._audio(True, value), item)
+        selected = self.results.GetFirstSelected() >= 0
+        if self.entries and self._parent_entry is not None:
+            item = menu.Append(wx.ID_ANY, "更多")
+            menu.Bind(wx.EVT_MENU, lambda evt: self._more(), item)
+        elif selected and self.songs:
+            for label, mode in (("从当前歌曲连续播放", "sequential"), ("随机播放当前歌单", "random")):
+                item = menu.Append(wx.ID_ANY, label)
+                menu.Bind(wx.EVT_MENU, lambda evt, value=mode: self._audio(True, value), item)
+            menu.AppendSeparator()
+            item = menu.Append(wx.ID_ANY, "加入我的列表")
+            menu.Bind(wx.EVT_MENU, self._add_to_library, item)
+            item = menu.Append(wx.ID_ANY, "从我的列表移除")
+            menu.Bind(wx.EVT_MENU, self._remove_from_library, item)
+        if menu.GetMenuItemCount():
+            menu.AppendSeparator()
+        item = menu.Append(wx.ID_ANY, "我的列表")
+        menu.Bind(wx.EVT_MENU, lambda evt: self._open_library(), item)
         self.results.PopupMenu(menu)
         menu.Destroy()
 

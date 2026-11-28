@@ -317,6 +317,8 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
     def show_home(self):
         self.readerPanel.Hide()
         self.homeList.Show()
+        if self.GetMenuBar() is not None:
+            self.SetMenuBar(None)
         self.mainPanel.Layout()
         self.homeList.SetSelection(0)
         self.homeList.SetFocus()
@@ -324,6 +326,8 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
     def show_reader(self):
         self.homeList.Hide()
         self.readerPanel.Show()
+        if self.GetMenuBar() is None:
+            self.SetMenuBar(self.menuBar)
         self.mainPanel.Layout()
 
     def on_home_action(self, event):
@@ -343,10 +347,31 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             actions[index](event)
 
     def _on_home_key(self, event):
+        if event.GetKeyCode() == wx.WXK_ALT and not (event.ControlDown() or event.ShiftDown()):
+            self._home_alt_pressed = True
+            return
+        self._home_alt_pressed = False
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
             self.on_home_action(event)
         else:
             event.Skip()
+
+    def _on_home_key_up(self, event):
+        if event.GetKeyCode() == wx.WXK_ALT and self._home_alt_pressed:
+            self._home_alt_pressed = False
+            wx.CallAfter(self._show_home_update_menu)
+            return
+        event.Skip()
+
+    def _show_home_update_menu(self):
+        if not self.homeList.IsShownOnScreen():
+            return
+        menu = wx.Menu()
+        item = menu.Append(wx.ID_ANY, "检查更新")
+        item.Enable(self.fileMenu.IsEnabled(self.fileMenu.check_updates_id))
+        menu.Bind(wx.EVT_MENU, self.fileMenu.onCheckUpdates, item)
+        self.homeList.PopupMenu(menu)
+        menu.Destroy()
 
     def on_key_press_local(self, event: wx.KeyEvent):
         """Handles local (in-focus) key presses via EVT_CHAR_HOOK."""
@@ -401,8 +426,10 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             "首选项...  Ctrl+Shift+P", "退出",
         ))
         self.homeList.SetName("飞船阅读首页")
+        self._home_alt_pressed = False
         self.homeList.Bind(wx.EVT_LISTBOX_DCLICK, self.on_home_action)
         self.homeList.Bind(wx.EVT_CHAR_HOOK, self._on_home_key)
+        self.homeList.Bind(wx.EVT_KEY_UP, self._on_home_key_up)
 
         # Create the book reader controls
         # Translators: the label of the table-of-contents tree

@@ -1,20 +1,23 @@
-﻿飞船阅读 2026.2.8 开发交接说明
-更新：2026-11-28，Asia/Shanghai。每次开发先读本文件、D:\Bookworm_Development_Project\开发日志.txt 和 git status。本文件是当前规则；旧版长交接已按用户要求替换。
+﻿飞船阅读 2026.2.9 开发交接说明
+更新：2026-11-29，Asia/Shanghai。每次开发先读本文件、D:\Bookworm_Development_Project\开发日志.txt 和 git status。本文件是当前规则；旧版长交接已按用户要求替换。
 
 一、权威路径与发布原则
 源码 D:\Bookworm_Development_Project\Source；项目根目录 D:\Bookworm_Development_Project。内部程序名和配置标识保持 bookworm / Bookworm.exe，显示名及争渡独立语音通道为“飞船阅读”。须兼容旧配置、最近阅读、阅读位置和文件关联。
-默认只修改源码并更新完整绿色版：D:\Bookworm_Development_Project\Source\scripts\builder\dist\x64\Bookworm，必须同时保留 Bookworm.exe 和 _internal。桌面快捷方式 C:\Users\apple007\Desktop\飞船阅读（绿色测试版）.lnk 的目标和工作目录均为该绿色版目录。常规开发仍先更新完整绿色版；本轮用户明确要求 2026.2.8 安装包，放 D 盘根目录供其自行安装。不得把单独 EXE 当绿色版。
-本轮安装包 D:\飞船阅读-Setup-2026.2.8.exe，412965623 字节，SHA-256 608C0BC86807CAD74AD815EA339DAD3112D0310DD13DDA0B6102FFD39A12F219；用户自行安装测试。旧项目根目录安装包未改动。
+默认只修改源码并更新完整绿色版：D:\Bookworm_Development_Project\Source\scripts\builder\dist\x64\Bookworm，必须同时保留 Bookworm.exe 和 _internal。桌面快捷方式 C:\Users\apple007\Desktop\飞船阅读（绿色测试版）.lnk 的目标和工作目录均为该绿色版目录。常规开发仍先更新完整绿色版；本轮用户明确要求 2026.2.9 安装包，放 D 盘根目录供其自行安装。不得把单独 EXE 当绿色版。
+本轮安装包 D:\飞船阅读-Setup-2026.2.9.exe，412461604 字节，SHA-256 6F6D69ADE41950C1F218B317288F4C953FE5AB8F0179368667E2D5F2B55FE399；用户自行安装测试。旧安装包未改动。
 
 二、当前绿色版与本轮结果
-绿色版 Bookworm.exe：25409062 字节，ProductName 飞船阅读，FileVersion 2026.2.8，SHA-256 D32FE8E9AEE5808DE977F6A1C6A124FAC4EADF08B6946CE522B3E44125C8A0C1。_internal 共 5034 文件，微信助手、下载工具、RichEdit、eSpeak、ONNX、antiword、win32cred、VLC、VC DLL 均在；冻结 PYZ 含更新客户端。安装包 7-Zip 检查 5041 文件、Everything is Ok，包内 Bookworm.exe 哈希与绿色版相同。完整回归 347 passed、49 warnings；微信助手与下载工具重建、PyInstaller --clean、copy-deps/copy-executables、NSIS 均成功。
+绿色版 Bookworm.exe：24984481 字节，ProductName 飞船阅读，FileVersion 2026.2.9，SHA-256 C17A4C4A88FF8F40A2F802ADAA117958A8CD0D1C0A34CC343C720EBD03DC294E。_internal 共 5032 文件，微信助手、下载工具、RichEdit、eSpeak、ONNX、antiword、win32cred、VLC、VC DLL 均在。2026-11-29 最新完整回归 345 passed、49 warnings；微信助手与下载工具重建、PyInstaller --clean、copy-deps/copy-executables、NSIS 均成功。安装包 7-Zip 检查 5039 文件且 Everything is Ok，包内 EXE 哈希与绿色版相同。桌面快捷方式目标和工作目录均为此绿色版；本轮桌面连接未能观察最终版进程路径及 Alt 单键效果，最终读屏仍待用户验收。
+本轮论坛把“争渡大讲堂录音汇总”按公告帖处理：普通板块不显示，争渡公告板块保留。有声音乐主窗口移除六个冗余按钮，退格返回、回车试听、右键菜单中的更多分页和我的列表操作保留。Alt+F 文件菜单仅显示“检查更新”，首页入口与原快捷键绑定保留；桌面实际观察已确认文件菜单，音乐窗口的读屏体验仍待用户验收。
+本轮继续移除首选项 OCR 与隐藏功能两页及其对应服务注册；OCR 顶层菜单随之消失，原文件(F)顶层菜单改名“检查更新”，子项仍只含手动“检查更新”。保留共用代码和旧配置，阅读、语音、书源、注解、EPUB 等服务保留。桌面实际观察确认新顶层菜单和 OCR 菜单消失；首选项窗口的实际读屏效果因桌面连接失效仍待验收。
+2026.2.9 进一步调整空白首页：卸下原生菜单栏，单按 Alt 后由首页列表弹出只含一项“检查更新”的菜单，避免读出“有子菜单”；进入书籍正文时重新挂回阅读菜单栏。快捷键表和更新服务逻辑保留。首次尝试 wx.MenuBar.Show(False) 不能隐藏 Windows 原生菜单，已改用 Frame.SetMenuBar(None)；独立 wx 检查证实菜单栏可卸下并重新挂回，最终版 Alt 单键桌面观察仍待用户验收。
 播放器移除反复朗读的操作说明按钮，仍保留键盘控制及右键菜单；菜单中加入手动“检查更新”，固定 product_key=feichuan-reader、platform=windows、channel=stable，传 current_version，只使用服务器 download_url，安装前必须校验 SHA-256。性能方面将论坛和有声音乐模块改为按需导入，减少程序启动时的非必要加载；其它功能行为不变。
-更新服务器现为 DNS 指向的 154.26.240.70，原交接中的 154.23.163.68 已不可用。飞船阅读独立 Django 服务部署于 /opt/update-server，域名 https://update.327802521.xyz，systemd 服务 update-server，Nginx 单独子域名配置；源码在 Source\update_server。/etc/update-server.env 和 /root/.feichuan-update-admin 仅在服务器上，绝不纳入仓库。2026.2.8 已 published；旧版查询返回新版本，新版查询无更新；download_url 完整下载 412965623 字节，SHA-256 与本地安装包一致。更新服务只保留同一 product_key/platform/channel 的最新发布版，并删除旧文件，不保存下载日志。Django Admin 在 /admin/。用户旧配置、论坛凭据与本地媒体未迁移或修改。
+更新服务器现为 DNS 指向的 154.26.240.70，原交接中的 154.23.163.68 已不可用。飞船阅读独立 Django 服务部署于 /opt/update-server，域名 https://update.327802521.xyz，systemd 服务 update-server，Nginx 单独子域名配置；源码在 Source\update_server。/etc/update-server.env 和 /root/.feichuan-update-admin 仅在服务器上，绝不纳入仓库。2026.2.9 已 published；旧版查询返回新版本，新版查询无更新；download_url 完整下载 412965623 字节，SHA-256 与本地安装包一致。更新服务只保留同一 product_key/platform/channel 的最新发布版，并删除旧文件，不保存下载日志。Django Admin 在 /admin/。用户旧配置、论坛凭据与本地媒体未迁移或修改。
 三、微信消息朗读集成
 唯一可维护源码在 Source\wechat_reader\WeChatMessageReaderAssistant.App；构建脚本 Source\scripts\build_wechat_reader.ps1；.NET SDK 备份在 D:\Bookworm_Development_Project\Build_Tools\dotnet，第三方许可见 Source\wechat_reader\THIRD_PARTY_NOTICES.md。旧项目 D:\WeChatMessageReaderAssistant 当前不存在，后续只在飞船阅读项目开发。Bookworm.spec 会把 Source\wechat_reader\publish 整目录打进 _internal\wechat_reader。用户配置和已朗读历史在 %LOCALAPPDATA%\Bookworm\wechat_reader，不放源码或绿色版；旧独立版安装目录中的配置可首次迁移。
 飞船阅读启动时微信助手和飞船下载工具都不启动。空白首页“搜索并下载电子书”下一项为“飞船消息朗读助手”：下光标选中回车后立即开始微信 UIA 监听、显示“飞船消息朗读助手已在后台运行”通知、隐藏助手到通知区域，焦点回飞船阅读主界面，可继续使用有声音乐等功能。再次按该入口时保持后台状态；如需设置，用 Windows+B 到通知区域找到“飞船消息朗读助手”，按菜单键或 Shift+F10 选“打开主窗口和设置”。微信助手 Ctrl+Shift+M 全局暂停/恢复监听必须保留。飞船阅读真正退出时，由它启动的助手正常退出。旧独立版同名进程可能触发单实例保护，不得同时运行两个监听器。
 微信朗读继续使用 UIA 读取当前聊天新文字正文，含语音转文字；不读旧消息、不抢读上光标浏览的历史、连续相同消息分别朗读。保留单实例、微信启动约 20 秒保护、后台轮询/失败退避、已读历史、争渡/保益/NVDA 接口失败回退 SAPI。不得恢复自动回复、昵称/发送方向识别、发出音效。用户旧配置语速 10、ZDSRAPI、Ctrl+Shift+M 不随意改。不得修改争渡自身语音配置。
-飞船阅读 Alt+F4 只隐藏到自己的通知区域图标；图标菜单可打开主窗口或“退出飞船阅读”。首页“退出”、文件菜单“退出”、通知区域“退出飞船阅读”才真正退出，并带助手退出。
+飞船阅读 Alt+F4 只隐藏到自己的通知区域图标；图标菜单可打开主窗口或“退出飞船阅读”。首页“退出”、通知区域“退出飞船阅读”才真正退出，并带助手退出。文件菜单现仅显示“检查更新”。
 
 四、其它核心功能与不可回退点
 阅读：大 TXT 超 250000 字约 50000 字逻辑页，保留内容哈希和旧阅读位置迁移；百分比滑块只在 Tab/主键盘或小键盘 Enter 确认后跳转，wx.CallLater 用 1 毫秒。全局朗读暂停/继续 Ctrl+Win+Alt+Space，MOD_NOREPEAT；SAPI 暂停/恢复音频状态与书签流序号过滤，暂停时不得提前翻页。争渡 InitTTS(1,"飞船阅读",FALSE)、独立通道不加后缀，逐句排队、先状态 3 后状态 4，跨段正常朗读不 StopSpeak，不恢复句尾多读“点”。
@@ -22,9 +25,9 @@
 电子书来源：Source\bookworm\book_sources，内置 3212 源、静态安全源约 1675；Legado JSON 只用静态 CSS/XPath/JSONPath/正则，绝不执行书源 JavaScript。搜索逐源显示、同书不同来源保留，结果回车在线浏览章节，目录预取最近 3 章；下载支持整本或分章 TXT、4 路并发、重试、严格顺序、临时目录及原子替换，取消不弹失败框。真实《夜无疆》完整校验文件和章节目录见开发日志；勿与截断测试文件混用。
 争渡论坛：Source\bookworm\zdsr_forum.py，账号密码只存 Windows 凭据管理器，不写日志/配置；私有模块由 scripts\generate_zdsr_forum_credentials.py 生成，严禁纳入 Git。已有分类、板块、主题/楼层、搜索、回复/新帖入口、编辑、关注、签到等；外部写入动作只在用户明确选择时进行，提交前校验官网表单。账号发帖权限曾显示 2027-02-28 前受限，不能声称真实发帖成功。论坛列表不应再读出“不可见、屏幕外”、纯数字分页链接或重复整页文字。
 飞船下载工具：Source\download_converter 保留 .NET 10 WinForms 与 Python worker 的完整可维护源码、测试、用户说明和许可；运行前先执行 scripts\build_download_converter.ps1。飞船阅读只负责按需启动，原下载器的用户数据仍在 %LOCALAPPDATA%\FeichuanDownloader 与 %LOCALAPPDATA%\AccessibleVideoToText。不得读取或导出云凭据、Cookie、签名地址；不得删除/覆盖用户媒体或独立项目 artifacts。下载工具不随飞船阅读退出而强制终止，以免中断任务。旧独立项目和安装版未修改。`r`n有声音乐与本地音乐：Source\bookworm\audio_music.py、local_music.py、media_player.py。19 个内置洛雪音源用于 wy 音频地址，网易云目录用于搜索、分类和歌手；支持全来源顺序回退、收藏、连续/随机播放。本地音乐支持目录记忆、WAV/MP3/FLAC/M4A/WMA/OGG/AAC、顺序/随机/定时。播放器是内置 libVLC 3.0.23，Build_Tools\vlc-3.0.23 构建时纳入；播放控制上下音量、左右跳播、空格暂停/继续。真实扬声器听感及部分音源仍以用户验收为准。
-隐藏功能页用 settings 图标；普通界面不恢复帮助、网络服务、书架、维基入口。仅使用本轮独立的手动检查更新模块；旧 otau/updater、更新日志及 What's New 不恢复。不得从工作线程访问 wx 控件；日志按现有轮转上限保存。
+首选项不再提供 OCR、隐藏功能页；普通界面不恢复帮助、网络服务、书架、维基入口及 OCR 菜单。仅使用本轮独立的手动检查更新模块；旧 otau/updater、更新日志及 What's New 不恢复。不得从工作线程访问 wx 控件；日志按现有轮转上限保存。
 
 五、构建与安全收尾
 工作目录 Source：运行 .\.venv\Scripts\python.exe -m pytest tests -q；运行 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_wechat_reader.ps1；运行 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_download_converter.ps1；运行 .\.venv\Scripts\python.exe -m invoke make-version-info-file；进入 Source\scripts\builder 设置 PYTHONPATH=D:\Bookworm_Development_Project\Source，运行 ..\..\.venv\Scripts\python.exe -m PyInstaller Bookworm.spec --clean -y --distpath dist\x64；回 Source 必须运行 .\.venv\Scripts\python.exe -m invoke copy-deps copy-executables。旧 VS14 DLL 路径警告已知，须核对 _internal\MSVCP140.dll 和 VCRUNTIME140.dll 实际存在。每轮核对 EXE 版本、哈希、整个 _internal、桌面快捷方式目标/工作目录以及实际进程路径，不把失败构建称最新版。每轮更新 D:\Bookworm_Development_Project\开发日志.txt 与本说明，均为 UTF-8 with BOM。
-本轮源码、测试和说明已推送 origin/main，提交 53e9586（feat: add verified Feichuan updates and 2026.2.8 release）。
+2026.2.8 历史发布提交为 53e9586；2026.2.9 源码、测试和交接说明按本轮提交推送 origin/main。
 Git 仓库 https://github.com/y521wan-coder/Bookworm，main；提交前先看 git status，显式暂存目标文件；根目录仍有未跟踪的用户数据和安装包，不得纳入提交。不得上传安装包、Build_Tools、private、Config、Logs、Original_Source、Test_Data、Voice_Library、.venv、build/dist、书籍/用户配置、微信历史或 SSH 私钥。用户已授权：更新时若飞船阅读进程锁定文件，可先核对其 ExecutablePath，再结束该飞船阅读进程；不得结束无关进程。自动化测试不发送含 Windows 键的组合键，不能用状态提示代替真实音频验收。

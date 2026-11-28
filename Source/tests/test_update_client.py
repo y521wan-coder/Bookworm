@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bookworm import update_client
+from bookworm import app, update_client
 
 
 class Response:
@@ -38,15 +38,15 @@ class Session:
 
 def test_check_update_sends_contract_fields_and_uses_server_url():
     digest = "a" * 64
-    url = "https://cdn.example.org/releases/飞船阅读-Setup-2026.2.9.exe"
-    session = Session(Response({"update_available": True, "version": "2026.2.9",
+    url = "https://cdn.example.org/releases/飞船阅读-Setup-2026.2.10.exe"
+    session = Session(Response({"update_available": True, "version": "2026.2.10",
                                 "download_url": url, "sha256": digest}))
     update = update_client.check_for_update(session)
     assert update.download_url == url
     assert update.sha256 == digest
     assert session.calls[0][1]["params"] == {
         "product_key": update_client.PRODUCT_KEY, "platform": "windows",
-        "channel": "stable", "current_version": "2026.2.8",
+        "channel": "stable", "current_version": app.version,
     }
 
 

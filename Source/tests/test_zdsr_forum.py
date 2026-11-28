@@ -251,6 +251,16 @@ def test_global_announcements_only_appear_in_announcement_board():
     assert [link.label for link in zdsr_forum.prioritize_forum_topics(announcement).links] == ["公告", "普通主题"]
 
 
+def test_lecture_recordings_announcement_stays_in_announcement_board():
+    recording = zdsr_forum.ForumLink("争渡大讲堂录音汇总", "https://www.zd.hk/thread/20")
+    regular = zdsr_forum.ForumLink("普通主题", "https://www.zd.hk/thread/21")
+    board = zdsr_forum.ForumPage("使用交流", "", "https://www.zd.hk/forum/2", (recording, regular))
+    announcements = zdsr_forum.ForumPage("争渡公告", "", "https://www.zd.hk/forum/1", (recording, regular))
+
+    assert zdsr_forum.prioritize_forum_topics(board).links == (regular,)
+    assert zdsr_forum.prioritize_forum_topics(announcements).links == (recording, regular)
+
+
 def test_real_forum_shape_extracts_floors_and_page_controls():
     page = zdsr_forum.ZdsrForumClient.parse_page(FakeResponse(
         '<html><title>主题</title><div id="body"><div class="post">'

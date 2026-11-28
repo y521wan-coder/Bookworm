@@ -16,7 +16,7 @@ import wx
 import wx.adv
 from slugify import slugify
 
-from bookworm import app, config, ocr, paths, qread, speech
+from bookworm import app, config, paths, qread, speech
 from bookworm.commandline_handler import run_subcommand_in_a_new_process
 from bookworm.concurrency import call_threaded, process_worker
 from bookworm.document import READING_MODE_LABELS
@@ -115,19 +115,6 @@ class FileMenu(BaseMenu):
         self.collectionMenu = wx.Menu()
         # File menu
         # Translators: the label of an item in the application menubar
-        self.Append(wx.ID_OPEN, _("Open...\tCtrl-O"))
-        self.Append(
-            OPEN_CHAPTER_FOLDER,
-            "打开章节文件夹...",
-            "把文件夹中的 TXT 文件作为章节列表打开",
-        )
-        self.Append(
-            OPEN_ZDSR_FORUM,
-            "争渡论坛",
-            "登录并浏览争渡论坛",
-        )
-        self.Append(AUDIO_MUSIC, "有声音乐", "搜索、试听并下载有声音乐")
-        self.Append(SEARCH_DOWNLOAD_BOOKS, "搜索并下载电子书...", "搜索并下载电子书")
         self.check_updates_id = wx.NewIdRef()
         self.Append(self.check_updates_id, "检查更新", "检查飞船阅读是否有新版本")
         # Translators: the label of an item in the application menubar
@@ -196,17 +183,6 @@ class FileMenu(BaseMenu):
             # Translators: the help text of an item in the application menubar
             _("Clear the recent books list."),
         )
-        self.AppendSeparator()
-        self.Append(
-            wx.ID_PREFERENCES,
-            # Translators: the label of an item in the application menubar
-            _("&Preferences...\tCtrl-Shift-P"),
-            # Translators: the help text of an item in the application menubar
-            _("Configure application"),
-        )
-        self.AppendSeparator()
-        # Translators: the label of an item in the application menubar
-        self.Append(wx.ID_EXIT, _("Exit"))
         # Bind event handlers
         self.view.Bind(wx.EVT_MENU, self.onOpenEBook, id=wx.ID_OPEN)
         self.view.Bind(
@@ -1043,7 +1019,7 @@ class MenubarProvider:
         self.helpMenu = HelpMenu(self, self.reader)
         self.__menus = [
             # Translators: the label of an item in the application menubar
-            (0, self.fileMenu, _("&File")),
+            (0, self.fileMenu, "检查更新"),
             (2, self.fileMenu.collectionMenu, "收藏"),
             # Translators: the label of an item in the application menubar
             (5, self.searchMenu, _("&Search")),

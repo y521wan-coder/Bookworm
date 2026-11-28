@@ -42,6 +42,7 @@ FORUM_SECTIONS = {
     ),
 }
 FORUM_HOME_ITEMS = ("分类排行", "板块大厅", "个人中心", "争渡足迹", "争渡公告")
+ANNOUNCEMENT_THREAD_TITLES = frozenset({"争渡大讲堂录音汇总"})
 PERSONAL_ITEMS = ("我发表的主题", "我参与的主题", "我的关注", "我的粉丝", "消息")
 
 try:
@@ -141,7 +142,10 @@ def prioritize_forum_topics(page):
     topics = tuple(
         link for link in page.links
         if is_thread_url(link.url)
-        and (urlparse(page.url).path == "/forum/1" or link.url not in page.pinned_threads)
+        and (urlparse(page.url).path == "/forum/1" or (
+            link.url not in page.pinned_threads
+            and link.label.strip() not in ANNOUNCEMENT_THREAD_TITLES
+        ))
         and not (
             link.label.strip().isdigit()
             and "page" in parse_qs(urlparse(link.url).query)
