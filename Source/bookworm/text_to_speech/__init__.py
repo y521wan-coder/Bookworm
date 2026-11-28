@@ -642,8 +642,20 @@ class TextToSpeechService(BookwormService):
                 return
             is_last_of_section = bookmark["isl"]
             tts_reading_mode = config.conf["reading"]["reading_mode"]
-            if tts_reading_mode >= 2 or (
-                tts_reading_mode == 1 and is_last_of_section
+            chapter_folder_continuous = getattr(
+                self.view,
+                "is_chapter_folder_continuous_reading",
+                lambda: False,
+            )()
+            is_chapter_folder = getattr(
+                self.view, "is_chapter_folder_document", lambda: False
+            )()
+            if is_chapter_folder and not chapter_folder_continuous:
+                self._requested_play = False
+                return
+            if not chapter_folder_continuous and (
+                tts_reading_mode >= 2
+                or (tts_reading_mode == 1 and is_last_of_section)
             ):
                 self._requested_play = False
                 return

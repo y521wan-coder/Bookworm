@@ -72,6 +72,51 @@ def test_page_end_clears_continuous_reading_when_navigation_stops(monkeypatch):
     assert not service._requested_play
 
 
+def test_chapter_folder_continuous_command_overrides_section_reading_mode(monkeypatch):
+    service = object.__new__(tts.TextToSpeechService)
+    service._speech_session = 1
+    service._requested_play = True
+    service.view = SimpleNamespace(
+        is_chapter_folder_continuous_reading=lambda: True
+    )
+    service.reader = Mock()
+    service.reader.go_to_next.return_value = True
+    monkeypatch.setattr(tts.config, "conf", {"reading": {"reading_mode": 1}})
+    monkeypatch.setattr(
+        tts.should_auto_navigate_to_next_page,
+        "send",
+        lambda _sender: [(None, True)],
+    )
+
+    tts.TextToSpeechService.process_bookmark.__wrapped__(
+        service,
+        current_bookmark(service, t=tts.UT_PAGE_END, isl=True),
+    )
+
+    service.reader.go_to_next.assert_called_once_with()
+    assert service._requested_play
+
+
+def test_ordinary_tts_stops_at_chapter_folder_end(monkeypatch):
+    service = object.__new__(tts.TextToSpeechService)
+    service._speech_session = 1
+    service._requested_play = True
+    service.view = SimpleNamespace(
+        is_chapter_folder_document=lambda: True,
+        is_chapter_folder_continuous_reading=lambda: False,
+    )
+    service.reader = Mock()
+    monkeypatch.setattr(tts.config, "conf", {"reading": {"reading_mode": 0}})
+    monkeypatch.setattr(tts.should_auto_navigate_to_next_page, "send", lambda _: [])
+
+    tts.TextToSpeechService.process_bookmark.__wrapped__(
+        service, current_bookmark(service, t=tts.UT_PAGE_END, isl=True)
+    )
+
+    assert not service._requested_play
+    service.reader.go_to_next.assert_not_called()
+
+
 def test_bookmark_from_stopped_session_is_ignored(monkeypatch):
     callbacks = []
     service = object.__new__(tts.TextToSpeechService)
@@ -507,6 +552,30 @@ def test_caret_at_page_end_only_turns_page_for_independent_reader(monkeypatch, t
     monkeypatch.setattr(book_viewer.should_auto_navigate_to_next_page, "send", lambda _: [])
     book_viewer.BookViewerWindow.onCaretMoved(view, Mock(Position=50))
     assert view.reader.go_to_next.call_count == int(not tts_reading)
+
+
+def test_chapter_folder_caret_at_page_end_does_not_turn_page(monkeypatch):
+    from bookworm.gui import book_viewer
+
+    view = Mock()
+    view._caret_position_save_timer = None
+    view.reader.ready = True
+    view.reader.stored_document_info = Mock()
+    view.control_to_view_position.return_value = 50
+    view.reader.view_to_storage_position.return_value = 50
+    view.contentTextCtrl.GetLastPosition.return_value = 50
+    view.can_advance_from_chapter_content.return_value = False
+    app = Mock()
+    app.service_handler.get_service.return_value.is_reading = False
+    monkeypatch.setattr(book_viewer.wx, "GetApp", lambda: app)
+    monkeypatch.setattr(book_viewer.wx, "CallAfter", Mock())
+    monkeypatch.setattr(book_viewer.wx, "CallLater", Mock(return_value=Mock()))
+    monkeypatch.setattr(book_viewer.config, "conf", {"general": {"use_continuous_reading": True}})
+    monkeypatch.setattr(book_viewer.should_auto_navigate_to_next_page, "send", lambda _: [])
+
+    book_viewer.BookViewerWindow.onCaretMoved(view, Mock(Position=50))
+
+    view.reader.go_to_next.assert_not_called()
 
 
 def test_caret_position_save_ignores_a_replaced_document():

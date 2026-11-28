@@ -1,4 +1,5 @@
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -50,6 +51,66 @@ def test_modified_space_does_not_navigate_to_next_page(
 
     assert provider.reader.go_to_next.call_count == expected_page_turns
     assert provider.callback_func.call_count == expected_page_turns
+
+
+def test_backspace_returns_from_chapter_content_to_chapter_list():
+    provider = object.__new__(NavigationProvider)
+    provider.reader = SimpleNamespace(ready=True, go_to_prev=Mock())
+    provider.view = SimpleNamespace(show_chapter_folder_list=Mock(return_value=True))
+    event = SimpleNamespace(KeyCode=book_viewer.wx.WXK_BACK)
+
+    provider.onTextCtrlNavigate(event)
+
+    provider.view.show_chapter_folder_list.assert_called_once_with()
+    provider.reader.go_to_prev.assert_not_called()
+
+
+def test_backspace_at_first_document_page_returns_to_empty_main_view():
+    provider = object.__new__(NavigationProvider)
+    provider.reader = SimpleNamespace(ready=True, go_to_prev=Mock(return_value=False))
+    provider.view = SimpleNamespace(
+        show_chapter_folder_list=Mock(return_value=False),
+        unloadCurrentEbook=Mock(),
+        contentTextCtrl=SimpleNamespace(SetFocus=Mock()),
+    )
+    provider.onTextCtrlNavigate(SimpleNamespace(KeyCode=book_viewer.wx.WXK_BACK))
+    provider.view.unloadCurrentEbook.assert_called_once()
+    provider.view.contentTextCtrl.SetFocus.assert_called_once()
+
+
+def test_backspace_from_chapter_folder_toc_returns_to_main(monkeypatch):
+    viewer = SimpleNamespace(
+        tocTreeCtrl=object(),
+        is_chapter_folder_document=Mock(return_value=True),
+        unloadCurrentEbook=Mock(),
+    )
+    monkeypatch.setattr(book_viewer.wx.Window, "FindFocus", lambda: viewer.tocTreeCtrl)
+    event = Mock()
+    event.GetKeyCode.return_value = book_viewer.wx.WXK_BACK
+    event.HasAnyModifiers.return_value = False
+    BookViewerWindow.on_key_press_local(viewer, event)
+    viewer.unloadCurrentEbook.assert_called_once()
+
+
+def test_chapter_content_forward_key_stays_in_chapter():
+    provider = object.__new__(NavigationProvider)
+    provider.reader = SimpleNamespace(ready=True, go_to_next=Mock())
+    provider.view = SimpleNamespace(can_advance_from_chapter_content=lambda: False)
+    provider.onTextCtrlNavigate(SimpleNamespace(KeyCode=book_viewer.wx.WXK_RETURN))
+    provider.reader.go_to_next.assert_not_called()
+
+
+def test_repeated_down_arrow_at_chapter_end_stays_in_chapter():
+    provider = object.__new__(NavigationProvider)
+    provider.reader = SimpleNamespace(current_page=0, go_to_next=Mock())
+    provider.view = SimpleNamespace(
+        get_line_number=lambda *args: 5,
+        get_last_position=lambda: 100,
+        can_advance_from_chapter_content=lambda: False,
+    )
+    provider._key_press_record = {book_viewer.wx.WXK_DOWN: time.time()}
+    provider._auto_navigate(None, book_viewer.wx.WXK_DOWN)
+    provider.reader.go_to_next.assert_not_called()
 
 
 class PositionMappingHarness:

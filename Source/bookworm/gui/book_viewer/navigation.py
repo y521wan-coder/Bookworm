@@ -71,7 +71,8 @@ class NavigationProvider:
             if modifiers:
                 return
             if key_code in NAV_FOREWORD_KEYS:
-                self.reader.go_to_next()
+                if getattr(self, "view", None) is None or self.view.can_advance_from_chapter_content():
+                    self.reader.go_to_next()
             elif key_code in NAV_BACKWORD_KEYS:
                 self.reader.go_to_prev()
             self.callback()
@@ -84,7 +85,8 @@ class NavigationProvider:
             wx.WXK_PAGEDOWN,
         ):
             if key_code == wx.WXK_PAGEDOWN:
-                self.reader.navigate(to="next", unit="section")
+                if getattr(self, "view", None) is None or self.view.can_advance_from_chapter_content():
+                    self.reader.navigate(to="next", unit="section")
             elif key_code == wx.WXK_PAGEUP:
                 self.reader.navigate(to="prev", unit="section")
             self.callback()
@@ -107,10 +109,19 @@ class NavigationProvider:
         if not self.reader.ready:
             return
         keycode = event.KeyCode
+        if (
+            keycode in NAV_BACKWORD_KEYS
+            and self.view is not None
+            and self.view.show_chapter_folder_list()
+        ):
+            return
         if keycode in NAV_FOREWORD_KEYS:
-            self.reader.go_to_next()
+            if self.view is None or self.view.can_advance_from_chapter_content():
+                self.reader.go_to_next()
         elif keycode in NAV_BACKWORD_KEYS:
-            self.reader.go_to_prev()
+            if not self.reader.go_to_prev() and self.view is not None:
+                self.view.unloadCurrentEbook()
+                self.view.contentTextCtrl.SetFocus()
         else:
             raise ValueError(f"KeyCode: {keycode} is not a content navigation key")
 
@@ -134,7 +145,8 @@ class NavigationProvider:
             if not is_last_line:
                 return
             if (last_press is not None) and (now - last_press) <= DKEY_TIMEOUT:
-                self.reader.go_to_next()
+                if self.view.can_advance_from_chapter_content():
+                    self.reader.go_to_next()
             self._key_press_record[key_code] = now
 
     def onStructuredNavigation(self, event):

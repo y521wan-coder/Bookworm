@@ -176,7 +176,10 @@ class HtmlMessageDialog(wx.Dialog):
         escape_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, lambda _event: self.Close(), id=escape_id)
         self.SetAcceleratorTable(
-            wx.AcceleratorTable([wx.AcceleratorEntry(wx.ACCEL_NORMAL, wx.WXK_ESCAPE, escape_id)])
+            wx.AcceleratorTable([
+                wx.AcceleratorEntry(wx.ACCEL_NORMAL, wx.WXK_ESCAPE, escape_id),
+                wx.AcceleratorEntry(wx.ACCEL_NORMAL, wx.WXK_BACK, escape_id),
+            ])
         )
         self.EnableCloseButton(True)
         self.Bind(wx.EVT_SHOW, self._on_show)

@@ -1,241 +1,29 @@
-飞船阅读 2026.2.7 开发交接说明
-更新：2026-11-21（Asia/Shanghai）
+﻿飞船阅读 2026.2.7 开发交接说明
+更新：2026-11-28，Asia/Shanghai。每次开发先读本文件、D:\Bookworm_Development_Project\开发日志.txt 和 git status。本文件是当前规则；旧版长交接已按用户要求替换。
 
-============================================================
-一、当前状态
-============================================================
+一、权威路径与发布原则
+源码 D:\Bookworm_Development_Project\Source；项目根目录 D:\Bookworm_Development_Project。内部程序名和配置标识保持 bookworm / Bookworm.exe，显示名及争渡独立语音通道为“飞船阅读”。须兼容旧配置、最近阅读、阅读位置和文件关联。
+默认只修改源码并更新完整绿色版：D:\Bookworm_Development_Project\Source\scripts\builder\dist\x64\Bookworm，必须同时保留 Bookworm.exe 和 _internal。桌面快捷方式 C:\Users\apple007\Desktop\飞船阅读（绿色测试版）.lnk 的目标和工作目录均为该绿色版目录。默认不替换 C:\Program Files\Bookworm，不制作或删除安装包，不把单独 EXE 当绿色版；用户明确要求安装版或安装包时才处理。
+旧安装包 D:\Bookworm_Development_Project\飞船阅读-2026.2.7-x64-setup.exe，SHA-256 38127D44577299969A0863DDB48E3884CF6EE5FA8E42B151450E9B7172E5BF66，不含近期新功能。若将来重建，先完整测试新包、版本、哈希、7-Zip 完整性及包内内核，再替换，项目根目录只留一个最新包。使用项目 Build_Tools 的 NSIS，不放 D:\ 根目录。
 
-权威开发归档：D:\Bookworm_Development_Project
-权威源码：D:\Bookworm_Development_Project\Source
-版本：2026.2.7
-最新显示名：飞船阅读
+二、当前绿色版与本轮结果
+固定绿色版 Bookworm.exe：25401887 字节，ProductName 飞船阅读，FileVersion 2026.2.7，SHA-256 54F1F821D95FA80642F08E79EE861A693DECA311A1BBA361BD1AE154CC8EEABC。_internal\download_converter 含飞船下载转换工具.exe（162816 字节，SHA-256 67A57930A5C009F0580559B3DFEFDB690138696BB651AD1449C77096DDB96DFB）、feichuan-worker.exe（29648877 字节，SHA-256 F9AAE9E34FA50DD2F2465DC3CCDB2FF4A25D0BBBA3B1F030BCE440C7AFA6548A）及 FFmpeg/ffprobe/yt-dlp、.NET 运行库、许可说明，共 485 个文件。
+本轮论坛主题打开后如解析到音乐，会提示“帖子内含有N首音乐，是否播放？”，是(&Y)/否(&N) 对应 Alt+Y/Alt+N；选择是播放第一首，更多音乐可从楼层链接打开。首页“飞船消息朗读助手”后新增“飞船下载工具”，按需打开内置独立 WinForms 程序；下载任务、原数据目录和凭据处理保持原实现，飞船阅读退出不会中断正在运行的下载任务。下载工具源码和测试在 Source\download_converter；构建脚本 scripts\build_download_converter.ps1；.NET 10 SDK、NuGet 离线缓存、FFmpeg/ffprobe/yt-dlp 备份在 Build_Tools\download_converter，不纳入 Git。原独立项目基线 b26d475，导入已跟踪源码，不导入 artifacts、用户媒体或凭据。
+论坛定向 29 passed，飞船阅读完整回归 341 passed、38 个既有第三方警告；下载工具 .NET Release 76 passed，Python worker 重建并通过协议握手；微信助手 dotnet publish、下载工具 dotnet publish、飞船阅读 PyInstaller --clean 和 copy-deps/copy-executables 均成功。绿色版中 RichEdit、eSpeak、ONNX、antiword、win32cred、Node、VLC DLL/插件、VC DLL、微信接口 DLL、下载工具组件均在。桌面快捷方式静态目标/工作目录正确，桌面工具实际启动新绿色版读到首页新入口，进程路径为固定 D 盘绿色版；点击入口时桌面连接报告 CUA_GEOMETRY_UNAVAILABLE，随后 CUA_EXECUTION_FAILED / CUA_TURN_NOT_ACTIVE，下载工具窗口实际键盘/读屏操作待用户验收。没有更新安装版或安装包。
+三、微信消息朗读集成
+唯一可维护源码在 Source\wechat_reader\WeChatMessageReaderAssistant.App；构建脚本 Source\scripts\build_wechat_reader.ps1；.NET SDK 备份在 D:\Bookworm_Development_Project\Build_Tools\dotnet，第三方许可见 Source\wechat_reader\THIRD_PARTY_NOTICES.md。旧项目 D:\WeChatMessageReaderAssistant 当前不存在，后续只在飞船阅读项目开发。Bookworm.spec 会把 Source\wechat_reader\publish 整目录打进 _internal\wechat_reader。用户配置和已朗读历史在 %LOCALAPPDATA%\Bookworm\wechat_reader，不放源码或绿色版；旧独立版安装目录中的配置可首次迁移。
+飞船阅读启动时微信助手和飞船下载工具都不启动。空白首页“搜索并下载电子书”下一项为“飞船消息朗读助手”：下光标选中回车后立即开始微信 UIA 监听、显示“飞船消息朗读助手已在后台运行”通知、隐藏助手到通知区域，焦点回飞船阅读主界面，可继续使用有声音乐等功能。再次按该入口时保持后台状态；如需设置，用 Windows+B 到通知区域找到“飞船消息朗读助手”，按菜单键或 Shift+F10 选“打开主窗口和设置”。微信助手 Ctrl+Shift+M 全局暂停/恢复监听必须保留。飞船阅读真正退出时，由它启动的助手正常退出。旧独立版同名进程可能触发单实例保护，不得同时运行两个监听器。
+微信朗读继续使用 UIA 读取当前聊天新文字正文，含语音转文字；不读旧消息、不抢读上光标浏览的历史、连续相同消息分别朗读。保留单实例、微信启动约 20 秒保护、后台轮询/失败退避、已读历史、争渡/保益/NVDA 接口失败回退 SAPI。不得恢复自动回复、昵称/发送方向识别、发出音效。用户旧配置语速 10、ZDSRAPI、Ctrl+Shift+M 不随意改。不得修改争渡自身语音配置。
+飞船阅读 Alt+F4 只隐藏到自己的通知区域图标；图标菜单可打开主窗口或“退出飞船阅读”。首页“退出”、文件菜单“退出”、通知区域“退出飞船阅读”才真正退出，并带助手退出。
 
-兼容性约束：
-1. 内部程序名、配置目录和 EXE 文件名仍为 bookworm / Bookworm.exe。
-2. 安装路径仍为 C:\Program Files\Bookworm。
-3. 不得破坏旧配置、最近阅读、阅读位置和文件关联兼容性。
+四、其它核心功能与不可回退点
+阅读：大 TXT 超 250000 字约 50000 字逻辑页，保留内容哈希和旧阅读位置迁移；百分比滑块只在 Tab/主键盘或小键盘 Enter 确认后跳转，wx.CallLater 用 1 毫秒。全局朗读暂停/继续 Ctrl+Win+Alt+Space，MOD_NOREPEAT；SAPI 暂停/恢复音频状态与书签流序号过滤，暂停时不得提前翻页。争渡 InitTTS(1,"飞船阅读",FALSE)、独立通道不加后缀，逐句排队、先状态 3 后状态 4，跨段正常朗读不 StopSpeak，不恢复句尾多读“点”。
+章节文件夹：第一层 TXT 自然排序、按需解码、文件夹级位置；正文退格回目录并保持选择；只有目录上下文菜单“从当前章节连续阅读”可跨章，普通 TTS 到章末停止。普通正文退格先翻上一页，第一页再回主界面；其它窗口按一次退格只退一层，可编辑框保留删字。
+电子书来源：Source\bookworm\book_sources，内置 3212 源、静态安全源约 1675；Legado JSON 只用静态 CSS/XPath/JSONPath/正则，绝不执行书源 JavaScript。搜索逐源显示、同书不同来源保留，结果回车在线浏览章节，目录预取最近 3 章；下载支持整本或分章 TXT、4 路并发、重试、严格顺序、临时目录及原子替换，取消不弹失败框。真实《夜无疆》完整校验文件和章节目录见开发日志；勿与截断测试文件混用。
+争渡论坛：Source\bookworm\zdsr_forum.py，账号密码只存 Windows 凭据管理器，不写日志/配置；私有模块由 scripts\generate_zdsr_forum_credentials.py 生成，严禁纳入 Git。已有分类、板块、主题/楼层、搜索、回复/新帖入口、编辑、关注、签到等；外部写入动作只在用户明确选择时进行，提交前校验官网表单。账号发帖权限曾显示 2027-02-28 前受限，不能声称真实发帖成功。论坛列表不应再读出“不可见、屏幕外”、纯数字分页链接或重复整页文字。
+飞船下载工具：Source\download_converter 保留 .NET 10 WinForms 与 Python worker 的完整可维护源码、测试、用户说明和许可；运行前先执行 scripts\build_download_converter.ps1。飞船阅读只负责按需启动，原下载器的用户数据仍在 %LOCALAPPDATA%\FeichuanDownloader 与 %LOCALAPPDATA%\AccessibleVideoToText。不得读取或导出云凭据、Cookie、签名地址；不得删除/覆盖用户媒体或独立项目 artifacts。下载工具不随飞船阅读退出而强制终止，以免中断任务。旧独立项目和安装版未修改。`r`n有声音乐与本地音乐：Source\bookworm\audio_music.py、local_music.py、media_player.py。19 个内置洛雪音源用于 wy 音频地址，网易云目录用于搜索、分类和歌手；支持全来源顺序回退、收藏、连续/随机播放。本地音乐支持目录记忆、WAV/MP3/FLAC/M4A/WMA/OGG/AAC、顺序/随机/定时。播放器是内置 libVLC 3.0.23，Build_Tools\vlc-3.0.23 构建时纳入；播放控制上下音量、左右跳播、空格暂停/继续。真实扬声器听感及部分音源仍以用户验收为准。
+隐藏功能页用 settings 图标；普通界面不恢复帮助、网络服务、书架、维基入口。自动更新、更新日志、What's New、otau/updater 模块及冻结导入均不得恢复。不得从工作线程访问 wx 控件；日志按现有轮转上限保存。
 
-最新安装包（D 盘唯一安装包）：
-  D:\飞船阅读-2026.2.7-x64-setup.exe
-  大小：117,070,519 字节
-  SHA-256：38127D44577299969A0863DDB48E3884CF6EE5FA8E42B151450E9B7172E5BF66
-  ProductName：飞船阅读
-  FileDescription：飞船阅读安装程序
-  FileVersion：2026.2.7
-
-新包直接生成于 D:\ 根目录，已通过 7-Zip 完整性检查（3689 个文件）。包内 Bookworm.exe 的 SHA-256 与冻结内核相同。用户打算自行安装并发给朋友测试。旧 2026.2.6 安装包已在新包完整验证后删除，已核对 D 盘发布位置只剩此安装包。
-
-本机当前安装版内核：
-  C:\Program Files\Bookworm\Bookworm.exe
-  ProductName：飞船阅读
-  FileVersion：2026.2.6
-  SHA-256：0D196987C51D65566F4604F51450E299BADE519A6D2E6277B7CE926DC66DD710
-
-用户已自行安装并使用 2026.2.7，反馈没有问题。此前确认的 SAPI 5 暂停/继续、争渡不再多读“点”和争渡连续朗读不再无规律跳字均保持正常。2026.2.7 针对朋友电脑在连续听书时偶发整进程退出的问题补上稳定性修复；自动化测试、冻结程序真实大书启动、安装包静态验证及用户实际使用均已通过。朋友端若再次出现退出，优先保留轮换日志和 Windows 可靠性记录后再继续定位。
-
-============================================================
-二、已完成的定制功能
-============================================================
-
-1. 大型 TXT
-   核心：Source\bookworm\document\formats\plain_text.py、reader.py、gui\book_viewer\__init__.py、structured_text\primitives.py（TextInfo）。
-   参数：PAGINATION_THRESHOLD_CHARS = 250_000，TARGET_PAGE_CHARS = 50_000。
-   大 TXT 分成逻辑页，避免整本进入单个 RichEdit。
-   必须保留旧内容哈希、旧阅读位置和 normalize_stored_position() 迁移。
-
-2. 百分比滑块
-   EVT_SLIDER 只写入 _pending_slider_percentage，不立即跳转。
-   Tab、Enter、小键盘 Enter 确认后才跳转并开始朗读。
-   wx.CallLater 延迟必须为 1 毫秒，不得改为 0。
-   用户调整时，后台进度不得覆盖待确认值。
-
-3. 全局暂停/继续
-   最新热键：Ctrl + Win + Alt + Space。
-   核心：Source\bookworm\text_to_speech\__init__.py、tts_gui.py、platforms\win32\speech_engines\sapi\_sapi.py。
-   注册：wx.MOD_CONTROL | wx.MOD_ALT | wx.MOD_WIN | 0x4000，key = wx.WXK_SPACE。
-   0x4000 是 MOD_NOREPEAT。热键仍调用原 pause_or_resume()。
-   SAPI 暂停：先标记 paused，再调用 SPVoice.Pause()，有 ISpAudio 时还调用 SetState(SPAudioState.Paused, 0)。调用失败时回滚为 busy。
-   SAPI 恢复：有 ISpAudio 时先调用 SetState(SPAudioState.Running, 0)，再调用 SPVoice.Resume()。
-   使用 COM 声明中的 SetState 大小写。恢复时不得用不可靠的 GetStatus 阻止设置 Running。
-   StartStream/EndStream 不得覆盖 paused；无 ISpAudio 时保留 SPVoice 暂停/继续。
-   暂停时阅读服务会冻结书签回调，恢复后才按顺序处理，防止在语音引擎短暂 ready 或窗口失去焦点时提前翻页、送入下一段或移动阅读位置。
-   阅读服务的 is_reading 在暂停期间仍为真；光标/选区到页末时由 TTS 独占翻页，普通阅读器的连续阅读逻辑不得抢先翻页。
-   SAPI 用 Speak() 返回的流编号标记当前流；旧流的 StartStream、Bookmark、EndStream 必须全部忽略，避免旧 EndStream 把当前段落误判为完成。
-   主窗口的 Space、Enter、Backspace 仅在无修饰键时执行翻页，防止 Ctrl+Win+Alt+Space 的 KeyUp 被正文控件再次当成空格翻页。
-   窗口已销毁时，热键清理 RuntimeError 不得传播。
-   Windows 本机注册探测已通过：wx.WXK_SPACE = 32。
-
-4. 争渡读屏语音库
-   核心：Source\bookworm\platforms\win32\speech_engines\zdsr.py、同目录 __init__.py、bookworm\text_to_speech\__init__.py、scripts\builder\Bookworm.spec。
-   使用命名独立通道：InitTTS(1, "飞船阅读", FALSE)。
-   通道名必须严格为“飞船阅读”，不得添加后缀。
-   独立通道可短暂返回 9，等待上限为 3.0 秒；本机已探测到最终状态 4。
-   争渡用户可用 ZDSR+F4 切换到“飞船阅读”通道。
-   多读“点”的来源：TextToSpeechService.queue_speech_utterance() 原先会在每个朗读单元的 UT_END 书签前附加 "\n."。阅读服务到争渡 API 的测试捕获了这个独立英文点。
-   最终修复：仅争渡跳过该附加文本。争渡通过动作队列报告书签，不需要这个点；其它语音引擎仍保留原有行为。
-   保留默认逐句送读、原文标点和已有停顿设置。曾试过改逗号、去句号加固定 250 毫秒停顿、原文整段送读及零停顿时合并片段，均已撤回。用户最终要求只保留“去掉附加点”。
-   跳读根因：争渡 Speak 是异步接口，调用成功后 GetSpeakState 可能先短暂返回 4（空闲），随后才返回 3（正在朗读）。旧适配器把第一次空闲当成当前句已完成，并用 Speak(text, TRUE) 清空队列、打断上一句，造成随机跳过几十到上百字；正常段落交接还会额外调用 StopSpeak，加剧丢句。
-   跳读修复：正常送读改用 Speak(text, FALSE) 顺序排队；Speak 成功后必须先观察到真实的状态 3（正在朗读），之后回到 4（空闲）才能判定完成，启动等待上限为 3.0 秒；正常段落交接不再清空通道；暂停、停止、跳转仍能取消当前朗读，旧工作线程不能在取消后继续送读。
-   若暂停/继续完整发生在两次状态轮询之间，StopSpeak 已取消的当前句必须重新送入，不能把它当成已完成并跳到下一句。
-   本机真实争渡 DLL 已复现“空闲→正在朗读→空闲”时序；修复后的连续送读测试每句均等待真实完成。用户已确认实际读书不再跳读。
-   回归测试覆盖实际传给争渡 Speak 的分句文本、停顿、附加点移除、启动状态滞后、跨段不丢句、暂停竞态和取消后的旧线程，位置：Source\tests\test_zdsr_engine.py。
-
-5. 首选项与“隐藏功能”
-   “隐藏功能”页必须使用现有 settings 图标，不得恢复不存在的 hidden_features 图标名。
-   普通界面已隐藏帮助菜单、网络服务菜单、书架子菜单和维基百科右键入口。
-   F1、Ctrl+U、Ctrl+Shift+U、Ctrl+Shift+W 等原入口不再注册。
-   功能实现仍保留，由“隐藏功能”页调用。
-
-6. 更新功能已彻底移除
-   自动更新、手动检测更新、更新日志 / What's New 必须始终不存在。
-   已删除 bookworm\otau.py、bookworm\updater.py、platforms\win32\updater.py、platforms\linux\updater.py 和 tests\test_otau.py。
-   不得恢复服务、配置、菜单、网址或冻结模块，也不得放入“隐藏功能”。
-
-7. 中文安装器
-   核心：Source\scripts\bookworm.nsi、Source\scripts\license-zh_CN.txt。
-   安装器固定使用简体中文，不再显示多语言选择框；品牌文字和 FileDescription 均显示“飞船阅读”。
-   许可页显示 GPL-2.0-or-later 中文说明，同时把完整英文许可证安装为安装目录的 LICENSE.txt。
-   开始菜单项为“飞船阅读”“飞船阅读 用户指南”“卸载飞船阅读”；用户指南指向 _internal\resources\userguide\zh_CN\bookworm.html。
-   桌面快捷方式说明为“无障碍文档阅读器”，完成页不再显示上游网站链接。
-
-8. 连续朗读稳定性
-   核心：Source\bookworm\gui\book_viewer\__init__.py、platforms\win32\controls\richedit.py、bookworm\speech.py、bookworm\logger.py。
-   Windows RichEdit 光标通知不再由永久后台线程持有 wx 窗口并向可能已销毁的窗口投递事件。通知改为在原生窗口过程返回后由 GUI 事件队列顺序处理，继续忽略初始化阶段的第一个通知并过滤重复位置。
-   朗读逐段移动光标时，阅读位置采用 250 毫秒 GUI 定时器合并保存。定时器只保存创建时捕获的页号和存储位置；换书、卸载或文档对象变化后，旧定时器不得写入新书。不得把 wx 控件访问重新放进线程池。
-   屏幕阅读器界面提示初始化失败时，清理 COM 缓存并在当前进程内重试；再次失败只记录日志并停用本次运行的界面提示，不得调用 restart_application() 关闭整个阅读器。
-   应用日志和错误日志改为追加式轮换，主日志上限 2 MiB、错误日志上限 1 MiB，各保留 3 个备份，避免用户重新启动后覆盖闪退前记录。
-
-============================================================
-三、当前验证结果
-============================================================
-
-本轮稳定性、语音与导航定向测试：75 passed, 6 warnings（test_navigation.py、test_sapi_pause_resume.py、test_speech_output.py、test_text_to_speech.py、test_zdsr_engine.py）。
-最终完整测试：261 passed, 8 warnings（Source\tests 全部测试）。
-warnings 来自现有第三方库。
-
-冻结 EXE：
-  D:\Bookworm_Development_Project\Source\scripts\builder\dist\x64\Bookworm\Bookworm.exe
-  ProductName：飞船阅读
-  FileVersion：2026.2.7
-  SHA-256：1DB036F0FDD7AFDDD664263568D566799D5A9AF7A8B1513FA7775ADFFB1A4E83
-
-《凡人修仙传》冻结程序 benchmark：
-  本轮启动 2.83 秒，ExitCode = 0。
-
-冻结 EXE 的生成时间晚于本轮全部应用源码修改；冻结 EXE 与安装包内 Bookworm.exe 的大小及 SHA-256 完全一致。PYZ 包含 zdsr，不包含 otau/updater 四个已删除模块。用户已完成 2026.2.7 实际安装和使用并反馈没有问题。
-
-安装器验证：
-  7-Zip 完整性检查通过，3689 个文件，Everything is Ok。
-  包内包含 LICENSE.txt 和 _internal\resources\userguide\zh_CN\bookworm.html。
-  用户已自行运行最新安装器并反馈安装和使用没有问题；未单独记录每个安装器页面和快捷方式的逐项验收结果。
-
-============================================================
-四、后续发布或问题复现时的人工验收清单
-============================================================
-
-1. 标题、ProductName、快捷方式和安装器是否显示“飞船阅读”。
-2. Ctrl+Win+Alt+Space 第一次是否真正暂停声音，第二次是否继续；连续做 3 至 5 轮，并在句间、段间、页末分别测试。暂停后不得自动翻页、移动阅读位置或提前送入下一段，恢复后应从原处继续。
-3. 选择“争渡读屏语音库”后，ZDSR+F4 是否能切换到“飞船阅读”通道。
-4. 争渡通道是否能稳定朗读、暂停、继续和停止。用含多句及多个段落的长文本确认不多读“点”、不跳字，并确认默认逐句朗读节奏正常。
-5. 主窗口位于前台时按 Ctrl+Win+Alt+Space，不得因末尾 Space 的 KeyUp 额外翻到下一页；单独 Space/Enter/Backspace 的原翻页功能仍应正常。
-6. 全中文安装器的许可页、目录页、完成页、桌面快捷方式、中文用户指南快捷方式、卸载快捷方式及旧版升级卸载是否正常。
-7. Tab 百分比流程、“隐藏功能”页、更新功能彻底移除和大 TXT 性能是否正常。
-8. 用同一本长篇小说至少连续朗读 30 至 60 分钟，覆盖逐段移动光标、自动翻页和切换章节；不得无提示退出。若仍退出，在再次启动和多次测试前先备份 %APPDATA%\bookworm\logs。
-
-自动化安全规则禁止自动发送包含 Windows 键的组合键。
-不得把屏幕阅读器提示当成真实音频已暂停的证据。
-
-============================================================
-五、构建命令
-============================================================
-
-工作目录：D:\Bookworm_Development_Project\Source
-
-环境：
-  $env:PYTHONPATH=(Get-Location).Path
-  $env:PATH='D:\Bookworm_Development_Project\Build_Tools\.buildtools\nsis-3.11\nsis-3.11;'+$env:PATH
-
-完整测试：
-  .\.venv\Scripts\python.exe -m pytest tests -q
-
-版本资源：
-  .\.venv\Scripts\python.exe -m invoke make-version-info-file
-
-冻结（在 Source\scripts\builder）：
-  $env:PYTHONPATH='D:\Bookworm_Development_Project\Source'
-  ..\..\.venv\Scripts\python.exe -m PyInstaller Bookworm.spec --clean -y --distpath dist\x64
-
-复制依赖（回到 Source）：
-  .\.venv\Scripts\python.exe -m invoke copy-deps copy-executables
-
-生成安装包：
-  .\.venv\Scripts\python.exe -m invoke make-installer
-  上述命令默认输出到 Source\scripts。若按用户要求直接输出 D:\ 根目录，可用 tasks._add_envars(invoke.Context()) 初始化原构建环境，然后在 Source\scripts 中执行：
-  makensis /V2 bookworm.nsi '/XOutFile "D:\飞船阅读-2026.2.7-x64-setup.exe"'
-  /XOutFile 必须放在 bookworm.nsi 参数之后。已有同名包时，先构建并验证新包，再替换旧包。
-  打包后检查版本、SHA-256、7-Zip 完整性，并核对包内 Bookworm.exe 与已通过测试的冻结内核哈希一致。
-
-真实大书：
-  D:\Bookworm_Development_Project\Test_Data\176《凡人修仙传》（校对版全本+番外）作者：忘语.txt
-
-copy-deps 的旧 Visual Studio 14.0 DLL 路径警告是已知问题；关键 MSVCP140.dll 和 VCRUNTIME140.dll 已由 PyInstaller 放入 _internal。
-
-============================================================
-六、安装包规则
-============================================================
-
-1. D 盘最终只保留一个最新安装包。
-2. 当前用户要求最终包放在 D:\ 根目录。
-3. 新包完成构建、测试、哈希和版本验证后才能删除旧包。
-4. 删除前必须精确核对路径；不得删除源码、日志、配置、语音库、原始源码或测试书。
-5. 最新安装包已在 D:\ 根目录构建并验证，旧包已替换；D 盘根目录只保留一个安装包。
-
-============================================================
-七、GitHub 公开源码仓库
-============================================================
-
-仓库：https://github.com/y521wan-coder/Bookworm
-分支：main
-origin：git@github.com:y521wan-coder/Bookworm.git
-upstream：https://github.com/blindpandas/bookworm.git
-
-2026.2.6 源码与测试提交为 f9cc2a8（Harden paused reading and localize installer），已推送至 origin/main。2026.2.7 的连续朗读稳定性修复、测试和版本更新提交为 a68f6af（Harden continuous reading stability for 2026.2.7），交接说明发布提交随本轮一起推送至 origin/main。用 git status --short --branch 和 git log -3 复核当前最终 HEAD。
-scripts\zdsr_punctuation_probe.py 是四组听感对照的临时诊断脚本，未跟踪，不是发布内容。归档根目录还有用户的未跟踪电子书，保留原文件，不纳入提交或发布。下次提交前先检查 git status，按需要显式暂存源码和测试。
-
-必须使用本项目专用 SSH 配置，不得输出、复制或上传私钥内容。
-不得上传 Build_Tools、Config、Latest_Installer、Logs、Original_Source、Test_Data、Voice_Library、private、.venv、build、dist、安装包、日志、数据库或用户配置。
-.gitignore 已包含 scripts/*-setup.exe，防止改名安装包被误上传。
-
-============================================================
-八、绝对不要回退
-============================================================
-
-1. 不要恢复大 TXT 单页加载。
-2. 不要在滑块每变化 1% 时立即跳转或朗读。
-3. 不要把 wx.CallLater 延迟改为 0。
-4. 不要让后台进度覆盖 _pending_slider_percentage。
-5. 全局热键必须保持 Ctrl+Win+Alt+Space。
-6. 保留 SPVoice.Pause/Resume 与可用时的 ISpAudio.SetState 组合，不要用 GetStatus 阻止 SetState(Running)。
-7. 不要让 StartStream/EndStream 覆盖 paused。
-8. 争渡通道名必须保持“飞船阅读”。
-9. 不要恢复 otau/updater 或任何更新入口。
-10. 不要恢复普通菜单的帮助、网络服务和书架入口。
-11. 不要使用 hidden_features 图标名。
-12. 不要删除旧内容哈希和旧阅读位置迁移逻辑。
-13. 不要保留旧安装包或重复副本。
-14. 争渡保留默认逐句朗读，只去掉程序追加的 "\n."。不要恢复句号过滤、固定 250 毫秒停顿或整段送读。
-15. 争渡正常送读必须使用 Speak(text, FALSE)，不得在正常逐句或跨段交接时清空队列。Speak 后必须先看到真实正在朗读，再看到空闲才能判定完成；同时必须保留暂停、停止、跳转的取消能力和代际检查。
-16. 暂停期间不得处理 TTS 书签、自动翻页、移动位置或送入下一段；恢复时才按原顺序处理积压书签。
-17. TTS 正在朗读或暂停时，正文光标到页末不得触发普通连续阅读的重复翻页。
-18. Space、Enter、Backspace 只有无修饰键时才可作为正文翻页键；不得让全局热键的组合键 KeyUp 触发翻页。
-19. SAPI 必须按当前流编号过滤 StartStream、Bookmark、EndStream；旧流事件不得改变当前状态或恢复旧书签。
-20. 中文安装器必须保留完整 GPL 英文许可证、中文用户指南路径和简体中文固定界面，不得重新引入上游网站完成页链接。
-21. 不要恢复永久光标跟踪后台线程，也不要从后台线程读取或更新 wx 控件；RichEdit 通知必须在原生窗口过程返回后交给 GUI 事件队列。
-22. 光标阅读位置保存必须保留短延迟合并和文档身份检查；换书后的旧保存任务不得写入新书，现有关闭文档时的同步保存仍须保留。
-23. 界面提示输出初始化失败不得退出或重启阅读器；日志必须保留跨启动的轮换历史，便于追查仍未复现的原生崩溃。
-
-============================================================
-九、新会话开场指令
-============================================================
-
-请先完整阅读 D:\Bookworm_Development_Project\交接说明.txt，再按新需求修改 D:\Bookworm_Development_Project\Source。当前版本为 2026.2.7，显示名与争渡独立通道名均为“飞船阅读”，全局暂停/继续热键为 Ctrl+Win+Alt+Space。2026.2.7 针对朋友电脑连续听书时偶发整进程退出，移除了持有 wx 对象的永久光标后台线程，改用 GUI 队列投递；阅读位置采用 250 毫秒合并保存并校验文档身份；界面提示初始化失败不再重启进程；日志跨启动轮换保留。用户已完成 2026.2.7 实际安装和使用并反馈没有问题。不要把 wx 控件访问重新放入线程池，也不要让换书后的旧保存任务写入新书。SAPI 暂停/继续、争渡多读“点”和争渡无规律跳字的修复均须保留；争渡正常送读继续使用 Speak(text, FALSE)，必须先看到真实开始再以空闲判定完成。冻结内核与 D:\飞船阅读-2026.2.7-x64-setup.exe 包内内核一致，SHA-256 为 1DB036F0FDD7AFDDD664263568D566799D5A9AF7A8B1513FA7775ADFFB1A4E83；安装包 SHA-256 为 38127D44577299969A0863DDB48E3884CF6EE5FA8E42B151450E9B7172E5BF66。完整测试为 261 passed。安装器固定简体中文并包含中文许可说明、完整 GPL 英文原文和中文用户指南。自动更新、手动检测更新和更新日志必须彻底不存在。不要上传安装包、私钥、配置、日志或用户数据。
+五、构建与安全收尾
+工作目录 Source：运行 .\.venv\Scripts\python.exe -m pytest tests -q；运行 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_wechat_reader.ps1；运行 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_download_converter.ps1；运行 .\.venv\Scripts\python.exe -m invoke make-version-info-file；进入 Source\scripts\builder 设置 PYTHONPATH=D:\Bookworm_Development_Project\Source，运行 ..\..\.venv\Scripts\python.exe -m PyInstaller Bookworm.spec --clean -y --distpath dist\x64；回 Source 必须运行 .\.venv\Scripts\python.exe -m invoke copy-deps copy-executables。旧 VS14 DLL 路径警告已知，须核对 _internal\MSVCP140.dll 和 VCRUNTIME140.dll 实际存在。每轮核对 EXE 版本、哈希、整个 _internal、桌面快捷方式目标/工作目录以及实际进程路径，不把失败构建称最新版。每轮更新 D:\Bookworm_Development_Project\开发日志.txt 与本说明，均为 UTF-8 with BOM。
+Git 仓库 https://github.com/y521wan-coder/Bookworm，main；当前工作区有大量未提交功能改动，提交前先看 git status，显式暂存目标文件。不得上传安装包、Build_Tools、private、Config、Logs、Original_Source、Test_Data、Voice_Library、.venv、build/dist、书籍/用户配置、微信历史或 SSH 私钥。用户已授权：更新时若飞船阅读进程锁定文件，可先核对其 ExecutablePath，再结束该飞船阅读进程；不得结束无关进程。自动化测试不发送含 Windows 键的组合键，不能用状态提示代替真实音频验收。

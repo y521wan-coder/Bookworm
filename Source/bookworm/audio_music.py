@@ -1,0 +1,596 @@
+# coding: utf-8
+"""Search music, manage LX source scripts, and hand audio to Windows."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+import requests
+import wx
+
+from bookworm import paths
+from bookworm.local_music import LocalMusicDialog, play_order
+
+SEARCH_URL = "https://music.163.com/api/search/get"
+CATALOG_URL = "https://music.163.com/api/"
+MAX_SCRIPT_SIZE = 2 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Song:
+    name: str
+    singer: str
+    album: str
+    song_id: str
+
+
+@dataclass(frozen=True)
+class BrowseEntry:
+    name: str
+    kind: str
+    entry_id: str
+    subtitle: str = ""
+
+
+ARTIST_GROUPS = (
+    ("华语男歌手", "1001"), ("华语女歌手", "1002"), ("华语组合", "1003"),
+    ("欧美男歌手", "2001"), ("欧美女歌手", "2002"), ("欧美组合", "2003"),
+    ("日本男歌手", "6001"), ("日本女歌手", "6002"), ("日本组合", "6003"),
+    ("韩国男歌手", "7001"), ("韩国女歌手", "7002"), ("韩国组合", "7003"),
+    ("其他男歌手", "4001"), ("其他女歌手", "4002"), ("其他组合", "4003"),
+)
+
+
+def _catalog_get(path: str, params: dict | None = None) -> dict:
+    response = requests.get(
+        CATALOG_URL + path, params=params,
+        headers={"User-Agent": "Mozilla/5.0", "Referer": "https://music.163.com/"},
+        timeout=15,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, dict) or data.get("code") != 200:
+        raise RuntimeError("音乐目录暂时无法使用。")
+    return data
+
+
+def _song_from_item(item: dict) -> Song:
+    artists = item.get("artists") or item.get("ar") or []
+    album = item.get("album") or item.get("al") or {}
+    return Song(
+        str(item.get("name") or "未命名"),
+        "、".join(str(a.get("name") or "") for a in artists if isinstance(a, dict)),
+        str(album.get("name") or "") if isinstance(album, dict) else "",
+        str(item["id"]),
+    )
+
+
+def browse_categories() -> list[BrowseEntry]:
+    data = _catalog_get("playlist/catalogue")
+    groups = data.get("categories") or {}
+    return [
+        BrowseEntry(f"{groups.get(str(item.get('category')), '其他')}：{item['name']}", "category", item["name"],
+                    f"约 {item.get('resourceCount', 0)} 个歌单")
+        for item in data.get("sub") or []
+        if isinstance(item, dict) and item.get("name")
+    ]
+
+
+def browse_entry(entry: BrowseEntry, offset: int = 0) -> tuple[str, list[BrowseEntry] | list[Song]]:
+    if entry.kind == "category":
+        data = _catalog_get("playlist/list", {"cat": entry.entry_id, "order": "hot", "limit": 30, "offset": offset})
+        return "playlists", [
+            BrowseEntry(str(item.get("name") or "未命名歌单"), "playlist", str(item["id"]),
+                        f"{item.get('trackCount', 0)} 首")
+            for item in data.get("playlists") or [] if isinstance(item, dict) and item.get("id")
+        ]
+    if entry.kind == "artist_group":
+        data = _catalog_get("artist/list", {"cat": entry.entry_id, "limit": 30, "offset": offset})
+        return "artists", [
+            BrowseEntry(str(item.get("name") or "未命名歌手"), "artist", str(item["id"]),
+                        f"{item.get('musicSize', 0)} 首")
+            for item in data.get("artists") or [] if isinstance(item, dict) and item.get("id")
+        ]
+    if entry.kind == "artist":
+        data = _catalog_get("artist/" + entry.entry_id)
+        return "songs", [_song_from_item(item) for item in data.get("hotSongs") or [] if isinstance(item, dict) and item.get("id")]
+    if entry.kind == "playlist":
+        data = _catalog_get("v6/playlist/detail", {"id": entry.entry_id})
+        playlist = data.get("playlist") or {}
+        ids = [item.get("id") for item in playlist.get("trackIds") or [] if isinstance(item, dict) and item.get("id")]
+        songs = []
+        for start in range(0, min(len(ids), 300), 100):
+            details = _catalog_get("song/detail", {"ids": json.dumps(ids[start:start + 100])})
+            songs.extend(_song_from_item(item) for item in details.get("songs") or [] if isinstance(item, dict) and item.get("id"))
+        return "songs", songs
+    raise ValueError("未知的浏览项目。")
+
+
+def search_songs(keyword: str) -> list[Song]:
+    keyword = keyword.strip()
+    if not keyword:
+        return []
+    response = requests.get(
+        SEARCH_URL,
+        params={"s": keyword, "type": 1, "limit": 30},
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=15,
+    )
+    response.raise_for_status()
+    result = response.json().get("result") or {}
+    return [_song_from_item(item) for item in result.get("songs") or [] if isinstance(item, dict) and item.get("id")]
+
+
+def _safe_name(value: str) -> str:
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", value).strip(" .")[:120] or "音频"
+
+
+class MusicSources:
+    def __init__(self):
+        self.builtin = paths.resources_path("music_sources")
+        self.user = paths.data_path("music_sources")
+        self.user.mkdir(parents=True, exist_ok=True)
+
+    def list(self) -> list[Path]:
+        sources = {}
+        for folder in (self.builtin, self.user):
+            if folder.is_dir():
+                for file in sorted(folder.glob("*.js")):
+                    sources[file.name] = file
+        return list(sources.values())
+
+    def import_file(self, selected: str) -> Path:
+        src = Path(selected)
+        if src.suffix.lower() != ".js" or not src.is_file() or src.stat().st_size > MAX_SCRIPT_SIZE:
+            raise ValueError("请选择小于 2 MiB 的洛雪音乐源 .js 文件。")
+        data = src.read_bytes()
+        if b"globalThis.lx" not in data or b"EVENT_NAMES" not in data:
+            raise ValueError("文件不是可识别的洛雪音乐源。")
+        target = self.user / _safe_name(src.stem)
+        target = target.with_suffix(".js")
+        temp = target.with_suffix(".tmp")
+        temp.write_bytes(data)
+        temp.replace(target)
+        return target
+
+
+class MusicLibrary:
+    def __init__(self):
+        self.path = paths.data_path("music_library.json")
+
+    def load(self) -> list[Song]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return [Song(**item) for item in data if isinstance(item, dict)]
+        except (OSError, ValueError, TypeError, KeyError):
+            return []
+
+    def save(self, songs: list[Song]):
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps([song.__dict__ for song in songs], ensure_ascii=False), encoding="utf-8")
+        temp.replace(self.path)
+
+
+def resolve_url(script: Path, song: Song) -> str:
+    node = Path(sys.executable).parent / "_internal" / "node.exe"
+    if not node.is_file():
+        found = shutil.which("node")
+        if not found:
+            raise RuntimeError("缺少音乐源运行环境 Node.js。")
+        node = Path(found)
+    bridge = paths.resources_path("music_source_bridge.js")
+    payload = {"script": script.read_text(encoding="utf-8-sig"), "song": song.__dict__}
+    completed = subprocess.run(
+        [str(node), "--permission", f"--allow-fs-read={bridge}", "--allow-net", str(bridge)],
+        input=json.dumps(payload, ensure_ascii=False), text=True, capture_output=True,
+        timeout=30, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        result = json.loads(completed.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError) as exc:
+        raise RuntimeError("音源未返回播放地址。") from exc
+    if result.get("error"):
+        raise RuntimeError(str(result["error"])[:300])
+    url = result.get("url")
+    if not isinstance(url, str) or urlparse(url).scheme not in {"http", "https"}:
+        raise RuntimeError("音源返回的播放地址无效。")
+    return url
+
+
+def download_audio(url: str, target: Path) -> Path:
+    temp = target.with_name(target.name + ".part")
+    try:
+        with requests.get(url, stream=True, timeout=(10, 45), headers={"User-Agent": "Mozilla/5.0"}) as response:
+            response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "text/html" in content_type or "application/json" in content_type:
+                raise RuntimeError("音源返回的是网页或错误信息，不是音频。")
+            with temp.open("wb") as output:
+                for chunk in response.iter_content(1024 * 256):
+                    if chunk:
+                        output.write(chunk)
+        if temp.stat().st_size == 0:
+            raise RuntimeError("下载的音频为空。")
+        temp.replace(target)
+        return target
+    except Exception:
+        temp.unlink(missing_ok=True)
+        raise
+
+
+def download_from_sources(song: Song, sources: list[Path], target: Path) -> tuple[Path, str]:
+    if not sources:
+        raise RuntimeError("没有可用音源。")
+    failures = []
+    for source in sources:
+        try:
+            url = resolve_url(source, song)
+            return download_audio(url, target), source.stem.removeprefix("音乐源_")
+        except (OSError, ValueError, RuntimeError, requests.RequestException, subprocess.TimeoutExpired) as exc:
+            failures.append(f"{source.stem.removeprefix('音乐源_')}：{str(exc)[:100]}")
+    raise RuntimeError("所有音源均未能取得音频。\n" + "\n".join(failures))
+
+
+class AudioMusicDialog(wx.Dialog):
+    def __init__(self, parent):
+        super().__init__(parent, title="有声音乐", size=(850, 610), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.sources = MusicSources()
+        self.library = MusicLibrary()
+        self.songs: list[Song] = []
+        self.entries: list[BrowseEntry] = []
+        self._history: list[tuple[list[BrowseEntry], list[Song], BrowseEntry | None, str, int]] = []
+        self._parent_entry: BrowseEntry | None = None
+        self._view_label = ""
+        self._busy = False
+        panel = wx.Panel(self)
+        layout = wx.BoxSizer(wx.VERTICAL)
+        source_row = wx.BoxSizer(wx.HORIZONTAL)
+        source_row.Add(wx.StaticText(panel, label="音源："), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.source_choice = wx.Choice(panel)
+        self.source_choice.SetName("洛雪音乐源")
+        source_row.Add(self.source_choice, 1, wx.RIGHT, 8)
+        imp = wx.Button(panel, label="导入音源...")
+        source_row.Add(imp)
+        layout.Add(source_row, 0, wx.EXPAND | wx.ALL, 10)
+        search_row = wx.BoxSizer(wx.HORIZONTAL)
+        search_row.Add(wx.StaticText(panel, label="歌曲或有声作品："), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.keyword = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
+        self.keyword.SetName("搜索歌曲或有声作品")
+        search_row.Add(self.keyword, 1, wx.RIGHT, 8)
+        search = wx.Button(panel, label="搜索")
+        search_row.Add(search)
+        layout.Add(search_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        browse_row = wx.BoxSizer(wx.HORIZONTAL)
+        categories = wx.Button(panel, label="按分类浏览")
+        local_music = wx.Button(panel, label="本地音乐")
+        artists = wx.Button(panel, label="按歌手浏览")
+        back = wx.Button(panel, label="返回上一级")
+        more = wx.Button(panel, label="更多")
+        for button in (categories, artists, back, more):
+            browse_row.Add(button, 0, wx.RIGHT, 8)
+        layout.Add(browse_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        local_row = wx.BoxSizer(wx.HORIZONTAL)
+        local_row.Add(local_music, 0)
+        layout.Add(local_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        library_row = wx.BoxSizer(wx.HORIZONTAL)
+        my_list = wx.Button(panel, label="我的列表")
+        add = wx.Button(panel, label="加入我的列表")
+        remove = wx.Button(panel, label="从我的列表移除")
+        library_row.Add(my_list, 0, wx.RIGHT, 8)
+        library_row.Add(add, 0, wx.RIGHT, 8)
+        library_row.Add(remove)
+        layout.Add(library_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        self.results = wx.ListCtrl(panel, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.results.SetName("歌曲列表")
+        self.results.InsertColumn(0, "名称", width=340)
+        self.results.InsertColumn(1, "演唱或作者", width=210)
+        self.results.InsertColumn(2, "专辑", width=240)
+        layout.Add(self.results, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
+        self.status = wx.StaticText(panel, label="输入名称搜索；回车或双击试听。")
+        layout.Add(self.status, 0, wx.ALL, 10)
+        actions = wx.BoxSizer(wx.HORIZONTAL)
+        play = wx.Button(panel, label="试听（内置播放器）")
+        download = wx.Button(panel, label="下载到本地...")
+        close = wx.Button(panel, wx.ID_CLOSE, "关闭")
+        actions.Add(play, 0, wx.RIGHT, 8)
+        actions.Add(download, 0, wx.RIGHT, 8)
+        actions.AddStretchSpacer()
+        actions.Add(close)
+        layout.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        panel.SetSizer(layout)
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(panel, 1, wx.EXPAND)
+        self.SetSizer(outer)
+        self._refresh_sources()
+        imp.Bind(wx.EVT_BUTTON, self._import)
+        my_list.Bind(wx.EVT_BUTTON, lambda event: self._open_library())
+        add.Bind(wx.EVT_BUTTON, self._add_to_library)
+        remove.Bind(wx.EVT_BUTTON, self._remove_from_library)
+        search.Bind(wx.EVT_BUTTON, self._search)
+        categories.Bind(wx.EVT_BUTTON, self._open_categories)
+        local_music.Bind(wx.EVT_BUTTON, self._open_local_music)
+        artists.Bind(wx.EVT_BUTTON, self._open_artists)
+        back.Bind(wx.EVT_BUTTON, lambda event: self._back())
+        more.Bind(wx.EVT_BUTTON, lambda event: self._more())
+        self.keyword.Bind(wx.EVT_TEXT_ENTER, self._search)
+        play.Bind(wx.EVT_BUTTON, lambda event: self._audio(True))
+        download.Bind(wx.EVT_BUTTON, lambda event: self._audio(False))
+        self.results.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda event: self._activate_item())
+        self.results.Bind(wx.EVT_CHAR_HOOK, self._on_list_key)
+        self.results.Bind(wx.EVT_CONTEXT_MENU, self._show_song_menu)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_dialog_key)
+        close.Bind(wx.EVT_BUTTON, lambda event: self.Close())
+        self.CentreOnParent()
+
+    def _on_list_key(self, event):
+        if event.GetKeyCode() == wx.WXK_MENU or (event.GetKeyCode() == wx.WXK_F10 and event.ShiftDown()):
+            self._show_song_menu(event)
+            return
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not (
+            event.ControlDown() or event.AltDown() or event.ShiftDown()
+        ):
+            self._activate_item()
+            return
+        if event.GetKeyCode() == wx.WXK_BACK and not (
+            event.ControlDown() or event.AltDown() or event.ShiftDown()
+        ):
+            self._back()
+            return
+        event.Skip()
+
+    def _show_song_menu(self, event):
+        if self.entries or self.results.GetFirstSelected() < 0 or not self.songs:
+            event.Skip()
+            return
+        menu = wx.Menu()
+        for label, mode in (("从当前歌曲连续播放", "sequential"), ("随机播放当前歌单", "random")):
+            item = menu.Append(wx.ID_ANY, label)
+            menu.Bind(wx.EVT_MENU, lambda evt, value=mode: self._audio(True, value), item)
+        self.results.PopupMenu(menu)
+        menu.Destroy()
+
+    def _on_dialog_key(self, event):
+        if event.GetKeyCode() == wx.WXK_BACK and not event.HasAnyModifiers():
+            focused = wx.Window.FindFocus()
+            if focused == self.keyword and self.keyword.GetValue():
+                event.Skip()
+                return
+            self._back()
+            return
+        event.Skip()
+
+    def _refresh_sources(self):
+        self.source_files = self.sources.list()
+        self.source_choice.Set(["全部来源（按顺序尝试）"] + [p.stem.removeprefix("音乐源_") for p in self.source_files])
+        self.source_choice.SetSelection(0)
+
+    def _import(self, event):
+        with wx.FileDialog(self, "导入洛雪音乐源", wildcard="洛雪音乐源 (*.js)|*.js", style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            path = dialog.GetPath()
+        try:
+            imported = self.sources.import_file(path)
+        except (OSError, ValueError) as exc:
+            wx.MessageBox(str(exc), "导入失败", wx.OK | wx.ICON_ERROR, self)
+            return
+        self._refresh_sources()
+        self.source_choice.SetSelection(self.source_files.index(imported) + 1)
+        self.status.SetLabel(f"已导入 {imported.stem}。")
+
+    def _run(self, work, done):
+        if self._busy:
+            return
+        self._busy = True
+        def runner():
+            try:
+                result = work()
+                error = None
+            except Exception as exc:
+                result, error = None, str(exc)
+            wx.CallAfter(self._finish, done, result, error)
+        threading.Thread(target=runner, daemon=True).start()
+
+    def _finish(self, done, result, error):
+        self._busy = False
+        if not self:
+            return
+        if error:
+            self.status.SetLabel("操作失败：" + error[:200])
+            wx.MessageBox(error, "有声音乐", wx.OK | wx.ICON_ERROR, self)
+        else:
+            done(result)
+
+    def _search(self, event):
+        keyword = self.keyword.GetValue().strip()
+        if not keyword:
+            self.status.SetLabel("请输入歌曲或作品名称。")
+            return
+        self.status.SetLabel("正在搜索...")
+        self._run(lambda: search_songs(keyword), lambda songs: self._show_songs(songs, reset=True))
+
+    def _open_categories(self, event):
+        self.status.SetLabel("正在读取分类...")
+        self._run(browse_categories, lambda entries: self._show_entries(entries, "音乐分类", reset=True))
+
+    def _open_local_music(self, event):
+        with LocalMusicDialog(self) as dialog:
+            dialog.ShowModal()
+
+    def _open_artists(self, event):
+        entries = [BrowseEntry(name, "artist_group", code) for name, code in ARTIST_GROUPS]
+        self._show_entries(entries, "歌手分类", reset=True)
+
+    def _open_library(self):
+        self._show_songs(self.library.load(), reset=True)
+
+    def _snapshot(self):
+        return (self.entries[:], self.songs[:], self._parent_entry, self._view_label, self.results.GetFirstSelected())
+
+    def _show_entries(self, entries: list[BrowseEntry], label: str, *, reset=False, parent=None):
+        if reset:
+            self._history.clear()
+            self._history.append(([], [], None, "", -1))
+        self.entries = entries
+        self.songs = []
+        self._view_label = label
+        self._parent_entry = parent
+        self.results.DeleteAllItems()
+        for entry in entries:
+            row = self.results.InsertItem(self.results.GetItemCount(), entry.name)
+            self.results.SetItem(row, 1, entry.subtitle)
+        self.status.SetLabel(f"{label}：{len(entries)} 项。选中后按回车进入，退格返回。")
+        if entries:
+            self.results.Select(0)
+            self.results.SetFocus()
+
+    def _show_songs(self, songs, *, reset=False):
+        if reset:
+            self._history.clear()
+            self._history.append(([], [], None, "", -1))
+        self.entries = []
+        self.songs = songs
+        self._parent_entry = None
+        self._view_label = "歌曲"
+        self.results.DeleteAllItems()
+        for song in songs:
+            row = self.results.InsertItem(self.results.GetItemCount(), song.name)
+            self.results.SetItem(row, 1, song.singer)
+            self.results.SetItem(row, 2, song.album)
+        self.status.SetLabel(f"找到 {len(songs)} 项。")
+        if songs:
+            self.results.Select(0)
+            self.results.SetFocus()
+
+    def _activate_item(self):
+        index = self.results.GetFirstSelected()
+        if index < 0:
+            return
+        if not self.entries:
+            self._audio(True)
+            return
+        entry = self.entries[index]
+        previous = self._snapshot()
+        self.status.SetLabel(f"正在读取{entry.name}...")
+        def done(result):
+            self._history.append(previous)
+            kind, items = result
+            if kind == "songs":
+                self._show_songs(items)
+            else:
+                self._show_entries(items, entry.name, parent=entry)
+        self._run(lambda: browse_entry(entry), done)
+
+    def _back(self):
+        if not self._history:
+            self.Close()
+            return
+        entries, songs, parent, label, selection = self._history.pop()
+        if not label:
+            self.entries = []
+            self.songs = []
+            self._parent_entry = None
+            self._view_label = ""
+            self.results.DeleteAllItems()
+            self.status.SetLabel("已返回有声音乐首页；再按退格返回主界面。")
+            self.source_choice.SetFocus()
+        elif entries:
+            self._show_entries(entries, label, parent=parent)
+        else:
+            self._show_songs(songs)
+        if 0 <= selection < self.results.GetItemCount():
+            self.results.Select(selection)
+            self.results.EnsureVisible(selection)
+
+    def _more(self):
+        parent = self._parent_entry
+        if parent is None or not self.entries:
+            self.status.SetLabel("当前列表没有更多分类页。")
+            return
+        offset = len(self.entries)
+        self.status.SetLabel("正在读取更多...")
+        def done(result):
+            _, items = result
+            if not items:
+                self.status.SetLabel("没有更多项目。")
+                return
+            self._show_entries(self.entries + items, self._view_label, parent=parent)
+            self.results.Select(offset)
+            self.results.EnsureVisible(offset)
+        self._run(lambda: browse_entry(parent, offset), done)
+
+    def _add_to_library(self, event):
+        index = self.results.GetFirstSelected()
+        if index < 0 or self.entries:
+            return
+        items = self.library.load()
+        song = self.songs[index]
+        if not any(item.song_id == song.song_id for item in items):
+            items.append(song)
+            self.library.save(items)
+        self.status.SetLabel(f"已加入我的列表：{song.name}")
+
+    def _remove_from_library(self, event):
+        index = self.results.GetFirstSelected()
+        if index < 0 or self.entries:
+            return
+        song = self.songs[index]
+        items = [item for item in self.library.load() if item.song_id != song.song_id]
+        self.library.save(items)
+        self._show_songs(items)
+        self.status.SetLabel(f"已从我的列表移除：{song.name}")
+
+    def _audio(self, play: bool, mode="single"):
+        index = self.results.GetFirstSelected()
+        source_index = self.source_choice.GetSelection()
+        if index < 0 or source_index < 0 or self.entries:
+            self.status.SetLabel("请先选择歌曲和音源。")
+            return
+        song = self.songs[index]
+        remaining = [self.songs[position] for position in play_order(len(self.songs), index, mode)[1:]]
+        sources = self.source_files if source_index == 0 else [self.source_files[source_index - 1]]
+        filename = _safe_name(f"{song.name} - {song.singer}") + ".mp3"
+        if play:
+            target = Path(tempfile.gettempdir()) / "BookwormMusic" / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            with wx.FileDialog(self, "保存音频", defaultFile=filename, wildcard="MP3 音频 (*.mp3)|*.mp3|所有文件 (*.*)|*.*", style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return
+                target = Path(dialog.GetPath())
+        self.status.SetLabel("正在解析并获取音频，请稍候...")
+        def work():
+            return download_from_sources(song, sources, target)
+        def done(result):
+            saved, source_name = result
+            self.status.SetLabel(f"已保存：{saved}" if not play else "即将使用内置播放器播放。")
+            if play:
+                from bookworm.media_player import open_media_player
+                def next_track():
+                    while remaining:
+                        following = remaining.pop(0)
+                        next_name = _safe_name(f"{following.name} - {following.singer}") + ".mp3"
+                        next_target = Path(tempfile.gettempdir()) / "BookwormMusic" / next_name
+                        next_target.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            return download_from_sources(following, sources, next_target)[0]
+                        except (OSError, RuntimeError):
+                            continue
+                    return None
+                open_media_player(self, saved, "有声音乐播放器", next_track if remaining else None)
+        self._run(work, done)
+
+
+def open_audio_music(parent):
+    with AudioMusicDialog(parent) as dialog:
+        dialog.ShowModal()

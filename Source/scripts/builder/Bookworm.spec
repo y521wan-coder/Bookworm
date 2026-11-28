@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import site
+import shutil
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
@@ -40,6 +41,24 @@ DATA_FILES += [
     )
     for src, dst in BOOKWORM_RESOURCES
 ]
+NODE_BINARY = shutil.which("node")
+VLC_DIR = root.resolve().parent / "Build_Tools" / "vlc-3.0.23"
+if not (VLC_DIR / "libvlc.dll").is_file() or not (VLC_DIR / "plugins").is_dir():
+    raise RuntimeError(f"Missing official libVLC engine: {VLC_DIR}")
+DATA_FILES += [
+    (str(VLC_DIR / "plugins"), "vlc/plugins"),
+    (str(VLC_DIR / "COPYING.txt"), "vlc"),
+    (str(VLC_DIR / "README.txt"), "vlc"),
+]
+VLC_BINARIES = [(str(VLC_DIR / name), "vlc") for name in ("libvlc.dll", "libvlccore.dll")]
+WECHAT_PUBLISH = root.resolve() / "wechat_reader" / "publish"
+if not (WECHAT_PUBLISH / "WeChatMessageReaderAssistant.exe").is_file():
+    raise RuntimeError(f"Missing bundled WeChat reader. Run scripts/build_wechat_reader.ps1 first: {WECHAT_PUBLISH}")
+DATA_FILES.append((str(WECHAT_PUBLISH), "wechat_reader"))
+DOWNLOADER_PUBLISH = root.resolve() / "download_converter" / "publish"
+if not (DOWNLOADER_PUBLISH / "飞船下载转换工具.exe").is_file() or not (DOWNLOADER_PUBLISH / "feichuan-worker.exe").is_file():
+    raise RuntimeError(f"Missing bundled downloader. Run scripts/build_download_converter.ps1 first: {DOWNLOADER_PUBLISH}")
+DATA_FILES.append((str(DOWNLOADER_PUBLISH), "download_converter"))
 for pkg_name in PACKAGES_WITH_DATA:
     DATA_FILES += collect_data_files(pkg_name)
 
@@ -66,6 +85,9 @@ HIDDEN_IMPORTS = [
     "winrt.windows.media.ocr",
     "winrt.windows.media.speechsynthesis",
     "winrt.windows.storage.streams",
+    "win32cred",
+    "win32timezone",
+    "vlc",
 ]
 for package_with_submodules in HIDDEN_SUBMODULES:
     HIDDEN_IMPORTS += collect_submodules(package_with_submodules)
@@ -77,7 +99,7 @@ block_cipher = None
 a = Analysis(
     ["Bookworm.py"],
     pathex=[""],
-    binaries=[],
+    binaries=([(NODE_BINARY, ".")] if NODE_BINARY else []) + VLC_BINARIES,
     datas=DATA_FILES,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],

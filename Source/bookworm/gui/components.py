@@ -283,6 +283,18 @@ class Dialog(wx.Dialog):
         self.SetSizer(sizer)
         self.Fit()
         self.Center()
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_backspace)
+
+    def _on_backspace(self, event):
+        if event.GetKeyCode() == wx.WXK_BACK and not event.HasAnyModifiers():
+            focused = wx.Window.FindFocus()
+            if not (focused is not None and hasattr(focused, "IsEditable") and focused.IsEditable()):
+                if self.IsModal():
+                    self.EndModal(wx.ID_CANCEL)
+                else:
+                    self.Close()
+                return
+        event.Skip()
 
     def addControls(self, sizer):
         raise NotImplementedError
@@ -317,6 +329,9 @@ class SimpleDialog(sc.SizedDialog):
         self.Fit()
         self.SetMinSize(self.GetSize())
         self.Center(wx.BOTH)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_backspace)
+
+    _on_backspace = Dialog._on_backspace
 
     def SetButtonSizer(self, sizer):
         bottomSizer = wx.BoxSizer(wx.VERTICAL)

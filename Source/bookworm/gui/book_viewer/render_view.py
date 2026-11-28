@@ -113,8 +113,13 @@ class ViewPageAsImageDialog(wx.Dialog):
             event.Skip()
 
     def onKeyUp(self, event):
-        event.Skip()
         code = event.GetKeyCode()
+        if code == wx.WXK_BACK and not event.HasAnyModifiers():
+            if not self.reader.go_to_prev():
+                self.Close()
+                self.Destroy()
+            return
+        event.Skip()
         if code == wx.WXK_ESCAPE:
             self.Close()
             self.Destroy()
@@ -300,7 +305,7 @@ class EmbeddedImageDialog(wx.Dialog):
     def onCharHook(self, event):
         keycode = event.GetKeyCode()
         modifiers = event.GetModifiers()
-        if keycode == wx.WXK_ESCAPE or (
+        if keycode == wx.WXK_ESCAPE or (keycode == wx.WXK_BACK and not modifiers) or (
             keycode == ord("C") and modifiers == wx.MOD_ALT
         ):
             self.Close()

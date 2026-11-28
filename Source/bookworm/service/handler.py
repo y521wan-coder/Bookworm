@@ -8,6 +8,7 @@ log = logger.getChild(__name__)
 
 
 from bookworm.annotation import AnnotationService
+from bookworm.book_sources.service import BookSourceService
 from bookworm.bookshelf import BookshelfService
 from bookworm.epub_serve import EpubServeService
 from bookworm.ocr import OCRService, OCRSettingsService
@@ -22,6 +23,7 @@ from bookworm.webservices import (
 BUILTIN_SERVICES = (
     TextToSpeechService,
     AnnotationService,
+    BookSourceService,
     WebservicesBaseService,
     OCRSettingsService,
     OCRService,

@@ -1,5 +1,6 @@
 # Repository-specific credentials and private material
 private/
+/Source/bookworm/_private_zdsr_forum.py
 .env
 .env.*
 !.env.example

@@ -127,3 +127,11 @@ scripts/release-info.json
 
 # OS generated files
 Thumbs.db
+wechat_reader/publish/
+wechat_reader/**/bin/
+wechat_reader/**/obj/
+download_converter/publish/
+download_converter/**/bin/
+download_converter/**/obj/
+download_converter/worker/build/
+download_converter/worker/dist/

@@ -1,0 +1,637 @@
+import json
+from threading import Event
+from unittest.mock import Mock
+
+import pytest
+import requests
+import wx
+
+from bookworm.book_sources.engine import (
+    BookSourceEngine,
+    BookSourceError,
+    BookDownloadCancelled,
+    Chapter,
+    get_explore_categories,
+    RequestSpec,
+    SearchResult,
+    _expand_template,
+    _extract_text,
+    _extract_values,
+    search_multiple_sources,
+)
+from bookworm.book_sources.gui import BookSearchDialog, BookChapterDialog, BookChapterTextDialog, ChapterContentCache
+from bookworm.speechdriver.enumerations import SynthState
+from bookworm.book_sources.storage import (
+    BookSourceStore,
+    BookSourceValidationError,
+    is_static_source_supported,
+)
+from bookworm.service.handler import BUILTIN_SERVICES
+from bookworm.document import create_document
+from bookworm.document.uri import DocumentUri
+
+
+class FakeResponse:
+    def __init__(self, text, *, encoding="utf-8"):
+        self.content = text.encode(encoding)
+        self.encoding = encoding
+        self.apparent_encoding = encoding
+
+    def raise_for_status(self):
+        return None
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses = responses
+        self.requests = []
+
+    def request(self, method, url, **kwargs):
+        self.requests.append((method, url, kwargs))
+        return self.responses[(method, url)]
+
+
+class FlakySession:
+    def __init__(self, failures, response):
+        self.failures = failures
+        self.response = response
+        self.requests = 0
+
+    def request(self, method, url, **kwargs):
+        self.requests += 1
+        if self.requests <= self.failures:
+            raise requests.ReadTimeout("temporary timeout")
+        return self.response
+
+
+def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monkeypatch):
+    result = SearchResult(name="测试书", book_url="https://example.test/book", source={})
+    opened = []
+
+    class ChapterDialog:
+        def __init__(self, parent, selected):
+            opened.append(selected)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def ShowModal(self):
+            pass
+
+    monkeypatch.setattr("bookworm.book_sources.gui.BookChapterDialog", ChapterDialog)
+    listing = Mock()
+    listing.GetFirstSelected.return_value = 0
+    search = type("Search", (), {"results_list": listing, "results": [result]})()
+    BookSearchDialog._on_browse_book(search, Mock())
+    assert opened == [result]
+    listing.SetFocus.assert_called_once()
+
+    menu = Mock()
+    item = Mock()
+    menu.Append.return_value = item
+    monkeypatch.setattr("bookworm.book_sources.gui.wx.Menu", lambda: menu)
+    search._on_download = Mock()
+    BookSearchDialog._on_result_context_menu(search, Mock())
+    menu.Bind.assert_called_once_with(wx.EVT_MENU, search._on_download, item)
+
+
+def test_chapter_navigation_returns_to_same_selection(monkeypatch):
+    chapter = Chapter("第三章", "https://example.test/chapter/3")
+    opened = []
+
+    class TextDialog:
+        def __init__(self, parent, result, selected, content_cache=None):
+            opened.append(selected)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def ShowModal(self):
+            pass
+
+    monkeypatch.setattr("bookworm.book_sources.gui.BookChapterTextDialog", TextDialog)
+    listing = Mock()
+    listing.GetSelection.return_value = 2
+    browser = type("Browser", (), {
+        "chapter_list": listing,
+        "chapters": [Chapter("第一章", "a"), Chapter("第二章", "b"), chapter],
+        "_loading": False,
+        "result": SearchResult("测试书", "https://example.test/book"),
+        "_selected_chapter_index": lambda self: 2,
+        "_stop_voice": Mock(),
+        "_voice_engine": None,
+        "_content_cache": Mock(),
+    })()
+    BookChapterDialog._open_selected_chapter(browser, Mock())
+    assert opened == [chapter]
+    listing.SetFocus.assert_called_once()
+    listing.SetSelection.assert_not_called()
+
+    back = Mock()
+    back.HasAnyModifiers.return_value = False
+    back.GetKeyCode.return_value = wx.WXK_BACK
+    browser.Close = Mock()
+    BookChapterDialog._on_key(browser, back)
+    browser.Close.assert_called_once()
+    reader = type("Reader", (), {"Close": Mock()})()
+    BookChapterTextDialog._on_key(reader, back)
+    reader.Close.assert_called_once()
+
+
+def test_chapter_enter_hook_opens_reader_and_voice_finishes_or_advances():
+    opened = Mock()
+    event = Mock()
+    event.HasAnyModifiers.return_value = False
+    event.GetKeyCode.return_value = wx.WXK_RETURN
+    browser = type("Browser", (), {"_open_selected_chapter": opened})()
+    BookChapterDialog._on_key(browser, event)
+    opened.assert_called_once_with(event)
+    event.Skip.assert_not_called()
+
+    engine = object()
+    browser = type("VoiceBrowser", (), {
+        "_closed": False,
+        "_voice_engine": engine,
+        "_voice_busy_seen": False,
+        "_voice_continuous": True,
+        "_voice_chapter_index": 1,
+        "chapters": [Chapter(str(i), str(i)) for i in range(3)],
+        "_load_voice_chapter": Mock(),
+        "_stop_voice": Mock(),
+        "status": Mock(),
+    })()
+    BookChapterDialog._on_voice_state(browser, engine, SynthState.busy)
+    BookChapterDialog._on_voice_state(browser, engine, SynthState.ready)
+    assert browser._voice_chapter_index == 2
+    browser._load_voice_chapter.assert_called_once_with(2)
+    BookChapterDialog._on_voice_state(browser, engine, SynthState.busy)
+    BookChapterDialog._on_voice_state(browser, engine, SynthState.ready)
+    browser._stop_voice.assert_called_once()
+
+
+def test_chapter_context_menu_exposes_single_and_continuous_voice(monkeypatch):
+    menu = Mock()
+    first, second = Mock(), Mock()
+    menu.Append.side_effect = [first, second]
+    monkeypatch.setattr("bookworm.book_sources.gui.wx.Menu", lambda: menu)
+    listing = Mock()
+    browser = type("Browser", (), {
+        "chapter_list": listing,
+        "chapters": [Chapter("第一章", "a")],
+        "_loading": False,
+        "_voice_engine": None,
+        "_selected_chapter_index": lambda self: 0,
+        "_start_voice": Mock(),
+    })()
+    BookChapterDialog._on_chapter_context_menu(browser, Mock())
+    assert [call.args[1] for call in menu.Append.call_args_list] == [
+        "用软件的语音库开始朗读", "从当前章节连续朗读"
+    ]
+    handlers = [call.args[1] for call in menu.Bind.call_args_list]
+    handlers[0](Mock())
+    handlers[1](Mock())
+    assert [call.args[0] for call in browser._start_voice.call_args_list] == [False, True]
+    listing.PopupMenu.assert_called_once_with(menu)
+
+
+def test_chapter_cache_reuses_inflight_and_loaded_content(monkeypatch):
+    started, release, delivered = Event(), Event(), Event()
+    calls = []
+
+    class Engine:
+        def __init__(self, source):
+            pass
+
+        def get_chapter_content(self, chapter, **kwargs):
+            calls.append(chapter.url)
+            started.set()
+            assert release.wait(3)
+            return "第三章正文"
+
+    monkeypatch.setattr("bookworm.book_sources.gui.BookSourceEngine", Engine)
+    monkeypatch.setattr("bookworm.book_sources.gui.wx.CallAfter", lambda callback, *args: callback(*args))
+    cache = ChapterContentCache({}, Event())
+    chapter = Chapter("第三章", "https://example.test/3")
+    cache.load(chapter)
+    assert started.wait(3)
+    cache.load(chapter, lambda text: delivered.set() if text == "第三章正文" else None)
+    release.set()
+    assert delivered.wait(3)
+    cache.load(chapter, lambda text: assert_content(text))
+    assert calls == [chapter.url]
+
+
+def assert_content(text):
+    assert text == "第三章正文"
+
+
+@pytest.fixture
+def html_source():
+    return {
+        "bookSourceName": "测试静态书源",
+        "bookSourceGroup": "测试",
+        "bookSourceUrl": "https://example.test",
+        "enabled": True,
+        "searchUrl": "/search?q={{key}}",
+        "ruleSearch": {
+            "bookList": "@css:.book",
+            "name": "@css:a.title@text",
+            "bookUrl": "@css:a.title@href",
+            "author": "@css:.author@text",
+            "kind": "@css:.kind@text",
+            "lastChapter": "@css:.latest@text",
+        },
+        "ruleBookInfo": {
+            "name": "@css:h1@text",
+            "author": "@css:.writer@text##^作者：",
+            "intro": "@css:.intro@text",
+            "tocUrl": "@css:#toc@href",
+        },
+        "ruleToc": {
+            "chapterList": "@css:.chapter",
+            "chapterName": "@css:a@text",
+            "chapterUrl": "@css:a@href",
+        },
+        "ruleContent": {"content": "@css:#content@html"},
+    }
+
+
+def test_static_html_source_searches_and_downloads_atomically(tmp_path, html_source):
+    responses = {
+        (
+            "GET",
+            "https://example.test/search?q=%E4%B8%89%E5%9B%BD",
+        ): FakeResponse(
+            """
+            <div class="book"><a class="title" href="/book/1">三国演义</a>
+            <span class="author">罗贯中</span><span class="kind">古典小说</span>
+            <span class="latest">第一百二十回</span></div>
+            """
+        ),
+        ("GET", "https://example.test/book/1"): FakeResponse(
+            '<h1>三国演义</h1><span class="writer">作者：罗贯中</span>'
+            '<p class="intro">天下大势，分久必合。</p><a id="toc" href="/book/1/toc">目录</a>'
+        ),
+        ("GET", "https://example.test/book/1/toc"): FakeResponse(
+            '<div class="chapter"><a href="/book/1/1">第一回</a></div>'
+            '<div class="chapter"><a href="/book/1/2">第二回</a></div>'
+        ),
+        ("GET", "https://example.test/book/1/1"): FakeResponse(
+            '<div id="content">桃园结义<br>英雄相逢</div>'
+        ),
+        ("GET", "https://example.test/book/1/2"): FakeResponse(
+            '<div id="content">群雄逐鹿</div>'
+        ),
+    }
+    session = FakeSession(responses)
+    engine = BookSourceEngine(html_source, session=session)
+    results = engine.search("三国")
+    assert [(book.name, book.author, book.book_url) for book in results] == [
+        ("三国演义", "罗贯中", "https://example.test/book/1")
+    ]
+
+    destination = tmp_path / "三国演义.txt"
+    progress = []
+    status = []
+    engine.download(
+        results[0],
+        destination,
+        progress=lambda *args: progress.append(args),
+        status=status.append,
+    )
+    downloaded = destination.read_text(encoding="utf-8-sig")
+    assert "作者：罗贯中" in downloaded
+    assert "第一回" in downloaded
+    assert "桃园结义\n英雄相逢" in downloaded
+    assert "第二回" in downloaded
+    assert "群雄逐鹿" in downloaded
+    assert [item[0] for item in progress] == [1, 2]
+    assert status == [
+        "正在获取书籍信息...",
+        "正在获取章节目录...",
+        "目录获取完成，共 2 章；正在准备下载正文...",
+    ]
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_static_source_explores_completed_category_and_reuses_download_result(html_source):
+    source = dict(html_source)
+    source["exploreUrl"] = '[{"title":"完本","url":"/wanben?page={{page}}"}]'
+    source["ruleExplore"] = {
+        "bookList": "@css:.book", "name": "@css:.title@text",
+        "bookUrl": "@css:.title@href", "author": "@css:.author@text",
+    }
+    response = FakeResponse(
+        '<div class="book"><a class="title" href="/book/1">完本小说</a>'
+        '<span class="author">作者</span></div>'
+    )
+    session = FakeSession({("GET", "https://example.test/wanben?page=1"): response})
+    categories = get_explore_categories(source)
+    results = BookSourceEngine(source, session=session).explore(categories[0])
+    assert [(item.name, item.book_url, item.kind) for item in results] == [
+        ("完本小说", "https://example.test/book/1", "完本")
+    ]
+    assert results[0].source is source
+
+
+def test_explore_categories_reject_executable_rules(html_source):
+    source = dict(html_source)
+    source["exploreUrl"] = '[{"title":"完本","url":"/wanben"}]'
+    source["ruleExplore"] = {
+        "bookList": "@js:evil()", "name": "@css:.title@text", "bookUrl": "@css:a@href"
+    }
+    assert get_explore_categories(source) == ()
+
+
+def test_empty_keyword_browses_selected_category(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    dialog = SimpleNamespace(
+        keyword=SimpleNamespace(GetValue=lambda: ""),
+        source_choice=SimpleNamespace(GetSelection=lambda: 0),
+        category_choice=SimpleNamespace(GetSelection=lambda: 1),
+        _on_browse_category=Mock(),
+    )
+    event = object()
+    BookSearchDialog._on_search(dialog, event)
+    dialog._on_browse_category.assert_called_once_with(event)
+
+
+def test_split_download_opens_as_ordered_chapter_folder(tmp_path, html_source, monkeypatch):
+    engine = BookSourceEngine(html_source, session=FakeSession({}))
+    result = SearchResult(name="测试书", book_url="https://example.test/book")
+    chapters = [Chapter("第二章/续", "https://example.test/2"), Chapter("第二章/续", "https://example.test/3")]
+    monkeypatch.setattr(engine, "get_book_info", lambda result: (result, "https://example.test/toc"))
+    monkeypatch.setattr(engine, "get_chapters", lambda *args, **kwargs: chapters)
+    monkeypatch.setattr(engine, "get_chapter_content", lambda chapter, **kwargs: f"正文 {chapter.url}")
+    target = tmp_path / "测试书"
+
+    assert engine.download(result, target, split_chapters=True) == target
+    assert [path.name for path in target.iterdir()] == [
+        "0001_第二章_续.txt", "0002_第二章_续.txt"
+    ]
+    document = create_document(DocumentUri(format="chapter-folder", path=str(target), openner_args={}))
+    assert len(document) == 2
+    assert document.chapter_titles == ("0001 第二章_续", "0002 第二章_续")
+    assert "正文 https://example.test/3" in document[1].get_text()
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_split_download_preserves_existing_folder_and_cleans_cancelled_staging(tmp_path, html_source, monkeypatch):
+    engine = BookSourceEngine(html_source, session=FakeSession({}))
+    result = SearchResult(name="测试书", book_url="https://example.test/book")
+    monkeypatch.setattr(engine, "get_book_info", lambda result: (result, "https://example.test/toc"))
+    monkeypatch.setattr(engine, "get_chapters", lambda *args, **kwargs: [Chapter("第一章", "https://example.test/1")])
+    target = tmp_path / "测试书"
+    target.mkdir()
+    (target / "existing.txt").write_text("保留", encoding="utf-8")
+    with pytest.raises(BookSourceError, match="已存在"):
+        engine.download(result, target, split_chapters=True)
+    assert (target / "existing.txt").read_text(encoding="utf-8") == "保留"
+    target = tmp_path / "另一书"
+    cancel = Event()
+    cancel.set()
+    with pytest.raises(BookDownloadCancelled):
+        engine.download(result, target, split_chapters=True, cancel_event=cancel)
+    assert not target.exists()
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_transient_network_failure_is_retried(html_source):
+    session = FlakySession(2, FakeResponse("ok"))
+    engine = BookSourceEngine(
+        html_source,
+        session=session,
+        request_attempts=3,
+    )
+    assert engine._fetch(RequestSpec("https://example.test/retry")) == "ok"
+    assert session.requests == 3
+
+
+def test_numpad_8_announces_active_download_progress(monkeypatch):
+    announced = []
+
+    class Status:
+        def SetLabel(self, message):
+            self.message = message
+
+    class Event:
+        def GetKeyCode(self):
+            return wx.WXK_NUMPAD8
+
+        def HasAnyModifiers(self):
+            return False
+
+        def Skip(self):
+            raise AssertionError("active progress shortcut must consume the key")
+
+    dialog = type(
+        "Dialog",
+        (),
+        {
+            "_download_in_progress": True,
+            "_download_progress_message": "已下载 320/890 章（35%）",
+            "status": Status(),
+            "_announce_progress_for_key": BookSearchDialog._announce_progress_for_key,
+            "_speak_download_progress": BookSearchDialog._speak_download_progress,
+        },
+    )()
+    monkeypatch.setattr(
+        "bookworm.book_sources.gui.speech.announce",
+        lambda message, urgent=False: announced.append((message, urgent)),
+    )
+    BookSearchDialog._on_char_hook(dialog, Event())
+    assert dialog.status.message == "已下载 320/890 章（35%）"
+    assert announced == [("已下载 320/890 章（35%）", True)]
+
+
+@pytest.mark.parametrize("keycode", [wx.WXK_NUMPAD8, getattr(wx, "WXK_NUMPAD_UP", wx.WXK_NUMPAD8), wx.WXK_UP])
+def test_download_progress_key_works_in_child_control_with_num_lock_on_or_off(monkeypatch, keycode):
+    announced = []
+    event = Mock()
+    event.GetKeyCode.return_value = keycode
+    event.HasAnyModifiers.return_value = False
+    event.GetRawKeyFlags.return_value = 0
+    dialog = type("Dialog", (), {
+        "_download_in_progress": True,
+        "_download_progress_message": "已下载 4/10 章（40%）",
+        "status": Mock(),
+        "_announce_progress_for_key": BookSearchDialog._announce_progress_for_key,
+        "_speak_download_progress": BookSearchDialog._speak_download_progress,
+    })()
+    monkeypatch.setattr("bookworm.book_sources.gui.speech.announce", lambda message, urgent=False: announced.append((message, urgent)))
+
+    BookSearchDialog._on_progress_key_down(dialog, event)
+
+    assert announced == [("已下载 4/10 章（40%）", True)]
+    dialog.status.SetLabel.assert_called_once_with("已下载 4/10 章（40%）")
+    if keycode == wx.WXK_UP:
+        event.Skip.assert_called_once()
+    else:
+        event.Skip.assert_not_called()
+
+
+def test_jsonpath_source_and_page_expression_are_supported():
+    source = {
+        "bookSourceName": "JSON 测试源",
+        "bookSourceUrl": "https://api.example.test",
+        "enabled": True,
+        "searchUrl": "/search?q={{key}}&offset={{(page-1)*20}}",
+        "ruleSearch": {
+            "bookList": "$.data[*]",
+            "name": "$.title",
+            "bookUrl": "/book/{{$.id}}",
+        },
+        "ruleBookInfo": {},
+        "ruleToc": {
+            "chapterList": "$.chapters[*]",
+            "chapterName": "$.name",
+            "chapterUrl": "$.url",
+        },
+        "ruleContent": {"content": "$.content"},
+    }
+    session = FakeSession(
+        {
+            ("GET", "https://api.example.test/search?q=test&offset=20"): FakeResponse(
+                json.dumps({"data": [{"id": 7, "title": "JSON Book"}]})
+            )
+        }
+    )
+    results = BookSourceEngine(source, session=session).search("test", page=2)
+    assert results[0].name == "JSON Book"
+    assert results[0].book_url == "https://api.example.test/book/7"
+
+
+def test_legacy_request_options_custom_attributes_and_relative_xpath(html_source):
+    source = dict(html_source)
+    source["searchUrl"] = "/search,{'method':'POST','body':'q={{key}}'}"
+    source["ruleSearch"] = dict(
+        html_source["ruleSearch"], coverUrl="@css:img@data-original"
+    )
+    session = FakeSession(
+        {
+            ("POST", "https://example.test/search"): FakeResponse(
+                '<div class="book"><a class="title" href="/book/1">测试书</a>'
+                '<span><a>相对 XPath 作者</a></span>'
+                '<img data-original="/cover.jpg"></div>'
+            )
+        }
+    )
+    results = BookSourceEngine(source, session=session).search("测试")
+    assert results[0].cover_url == "https://example.test/cover.jpg"
+    assert session.requests[0][2]["data"] == "q=%E6%B5%8B%E8%AF%95"
+    soup = __import__("bs4").BeautifulSoup("<div><span><a>作者</a></span></div>", "lxml")
+    assert _extract_text(soup.select_one("div"), "/span[1]/a/text()") == "作者"
+
+
+def test_safe_base_url_template_and_json_array_expansion():
+    template = (
+        "/toc?id={{String(baseUrl).match(/\\d+(?=\\.)/)[0]}}"
+    )
+    assert _expand_template(
+        template, base_url="https://example.test/info/7/7399.html"
+    ) == "/toc?id=7399"
+    assert _extract_values(
+        {"items": [{"name": "一"}, {"name": "二"}]}, "items", want_nodes=True
+    ) == [{"name": "一"}, {"name": "二"}]
+
+
+def test_javascript_sources_are_not_executed(html_source):
+    source = dict(html_source)
+    source["searchUrl"] = "@js:java.ajax('https://example.test')"
+    assert not is_static_source_supported(source)
+
+
+def test_store_imports_valid_sources_and_restores_builtin(tmp_path, html_source):
+    builtin = tmp_path / "builtin.json"
+    imported = tmp_path / "imported.json"
+    user = tmp_path / "config" / "book_sources.json"
+    builtin.write_text(json.dumps([html_source]), encoding="utf-8")
+    imported_source = dict(html_source, bookSourceName="新书源")
+    imported.write_text(json.dumps([imported_source]), encoding="utf-8")
+    store = BookSourceStore(builtin_path=builtin, user_path=user)
+
+    assert store.inspect().is_custom is False
+    info = store.import_file(imported)
+    assert info.is_custom is True
+    assert store.load_sources()[0]["bookSourceName"] == "新书源"
+    restored = store.restore_builtin()
+    assert restored.is_custom is False
+    assert store.load_sources()[0]["bookSourceName"] == "测试静态书源"
+
+
+def test_store_rejects_files_with_only_executable_sources(tmp_path, html_source):
+    builtin = tmp_path / "builtin.json"
+    imported = tmp_path / "imported.json"
+    user = tmp_path / "user.json"
+    builtin.write_text(json.dumps([html_source]), encoding="utf-8")
+    js_source = dict(html_source, searchUrl="@js:result")
+    imported.write_text(json.dumps([js_source]), encoding="utf-8")
+    store = BookSourceStore(builtin_path=builtin, user_path=user)
+    with pytest.raises(BookSourceValidationError):
+        store.import_file(imported)
+    assert not user.exists()
+
+
+def test_bundled_source_collection_is_available():
+    info = BookSourceStore().inspect()
+    assert info.total == 3212
+    assert info.enabled == 3177
+    assert info.compatible >= 1600
+
+
+def test_bundled_sources_fall_back_to_kernel_copy(tmp_path):
+    store = BookSourceStore(
+        builtin_path=tmp_path / "missing-builtin.json",
+        user_path=tmp_path / "missing-user.json",
+    )
+    info = store.inspect()
+    assert info.total == 3212
+    assert info.compatible >= 1600
+
+
+def test_book_source_service_is_registered():
+    assert "book_sources" in {service.name for service in BUILTIN_SERVICES}
+
+
+def test_automatic_search_uses_later_sources_and_deduplicates(monkeypatch, html_source):
+    sources = [dict(html_source, bookSourceName=f"源{i}") for i in range(6)]
+
+    def fake_search(self, keyword, *, page=1):
+        if self.source["bookSourceName"] not in {"源3", "源4"}:
+            return []
+        return [
+            SearchResult(
+                name="三国演义",
+                author="罗贯中",
+                book_url=f"https://example.test/{self.source['bookSourceName']}",
+                source_name=self.source["bookSourceName"],
+                source=self.source,
+            )
+        ]
+
+    monkeypatch.setattr(BookSourceEngine, "search", fake_search)
+    progress = []
+    streamed = []
+    results = search_multiple_sources(
+        sources,
+        "三国演义",
+        batch_size=3,
+        progress=lambda *args: progress.append(args),
+        on_results=lambda batch: streamed.extend(batch),
+    )
+    assert [
+        (result.name, result.author, result.source_name) for result in results
+    ] == [
+        ("三国演义", "罗贯中", "源3"),
+        ("三国演义", "罗贯中", "源4"),
+    ]
+    assert progress[-1][0] == 6
+    assert {result.source_name for result in streamed} == {"源3", "源4"}

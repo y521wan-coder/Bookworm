@@ -4,13 +4,16 @@ import webbrowser
 from functools import partial
 
 import wx
+import wx.adv
 
 from bookworm import app, config, speech
+from bookworm import download_converter, wechat_reader
 from bookworm.concurrency import CancellationToken
 from bookworm.document import (
     ArchiveContainsMultipleDocuments,
     ArchiveContainsNoDocumentsError,
     DocumentRestrictedError,
+    DocumentUri,
     DummyDocument,
 )
 from bookworm.gui.browseable_message import browseable_message
@@ -43,7 +46,7 @@ from bookworm.structured_text import (
 from bookworm.utils import gui_thread_safe
 
 from . import recents_manager
-from .menubar import BookRelatedMenuIds, MenubarProvider
+from .menubar import BookRelatedMenuIds, BookwormTrayIcon, MenubarProvider
 from .navigation import NavigationProvider
 from .position_mapping import TextCtrlPositionMap
 from .render_view import EmbeddedImageDialog
@@ -244,6 +247,8 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
 
     def __init__(self, parent, title):
         wx.Frame.__init__(self, parent, -1, title, name="main_window")
+        self._really_exiting = False
+        self._tray_icon = None
         self.wx_key_map = {
             wx.WXK_MEDIA_PLAY_PAUSE: "play_pause",
             wx.WXK_MEDIA_NEXT_TRACK: "next",
@@ -267,9 +272,15 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
 
         # Used in continuous reading feature
         self._last_page_turn_time = 0
+        self._chapter_folder_continuous_reading = False
 
         # Bind Events
         self.tocTreeCtrl.Bind(wx.EVT_SET_FOCUS, self.onTocTreeFocus, self.tocTreeCtrl)
+        self.tocTreeCtrl.Bind(
+            wx.EVT_CONTEXT_MENU,
+            self.onChapterFolderContextMenu,
+            self.tocTreeCtrl,
+        )
         self.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self.onTOCItemClick, self.tocTreeCtrl)
         self.Bind(wx.EVT_TOOL, lambda e: self.onTextCtrlZoom(-1), id=wx.ID_PREVIEW_ZOOM_OUT)
         self.Bind(wx.EVT_TOOL, lambda e: self.onTextCtrlZoom(1), id=wx.ID_PREVIEW_ZOOM_IN)
@@ -303,9 +314,50 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         StateProvider.__init__(self)
         MenubarProvider.__init__(self)
 
+    def show_home(self):
+        self.readerPanel.Hide()
+        self.homeList.Show()
+        self.mainPanel.Layout()
+        self.homeList.SetSelection(0)
+        self.homeList.SetFocus()
+
+    def show_reader(self):
+        self.homeList.Hide()
+        self.readerPanel.Show()
+        self.mainPanel.Layout()
+
+    def on_home_action(self, event):
+        actions = (
+            self.fileMenu.onOpenEBook,
+            self.fileMenu.onOpenChapterFolder,
+            self.fileMenu.onOpenZdsrForum,
+            self.fileMenu.onOpenAudioMusic,
+            self.fileMenu.onSearchDownloadBooks,
+            lambda _: wechat_reader.open_wechat_reader(self),
+            lambda _: download_converter.open_download_converter(self),
+            self.fileMenu.onPreferences,
+            lambda _: self.request_exit(),
+        )
+        index = self.homeList.GetSelection()
+        if 0 <= index < len(actions):
+            actions[index](event)
+
+    def _on_home_key(self, event):
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
+            self.on_home_action(event)
+        else:
+            event.Skip()
+
     def on_key_press_local(self, event: wx.KeyEvent):
         """Handles local (in-focus) key presses via EVT_CHAR_HOOK."""
         keycode = event.GetKeyCode()
+        if keycode == wx.WXK_BACK and not event.HasAnyModifiers():
+            if wx.Window.FindFocus() == self.tocTreeCtrl:
+                if self.is_chapter_folder_document():
+                    self.unloadCurrentEbook()
+                elif self.reader.ready:
+                    self.contentTextCtrl.SetFocus()
+                return
         if (
             keycode in (wx.WXK_TAB, wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)
             and wx.Window.FindFocus() == self.readingProgressSlider
@@ -340,12 +392,23 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         # Now create the Panel to put the other controls on.
         rect = wx.GetClientDisplayRect()
         panel = wx.Panel(self, size=(rect.width * 0.8, rect.height * 0.75))
+        self.mainPanel = panel
+        reader_panel = wx.Panel(panel)
+        self.readerPanel = reader_panel
+        self.homeList = wx.ListBox(panel, choices=(
+            "打开...  Ctrl+O", "打开章节文件夹...", "争渡论坛", "有声音乐",
+            "搜索并下载电子书...", "飞船消息朗读助手", "飞船下载工具",
+            "首选项...  Ctrl+Shift+P", "退出",
+        ))
+        self.homeList.SetName("飞船阅读首页")
+        self.homeList.Bind(wx.EVT_LISTBOX_DCLICK, self.on_home_action)
+        self.homeList.Bind(wx.EVT_CHAR_HOOK, self._on_home_key)
 
         # Create the book reader controls
         # Translators: the label of the table-of-contents tree
-        tocTreeLabel = wx.StaticText(panel, -1, _("Table of Contents"))
+        tocTreeLabel = wx.StaticText(reader_panel, -1, _("Table of Contents"))
         self.tocTreeCtrl = wx.TreeCtrl(
-            panel,
+            reader_panel,
             size=(280, 160),
             style=wx.TR_HAS_BUTTONS
             | wx.TR_TWIST_BUTTONS
@@ -356,7 +419,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             name="toc_tree",
         )
         self.contentTextCtrl = ContentViewCtrl(
-            panel,
+            reader_panel,
             # Translators: the label of the text area which shows the
             # content of the current page
             label=_("Content"),
@@ -365,9 +428,9 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         )
         self.set_text_view_margins()
         # Translators: label for the reading progress slider
-        readingProgressLabel = wx.StaticText(panel, -1, _("Reading progress percentage"))
+        readingProgressLabel = wx.StaticText(reader_panel, -1, _("Reading progress percentage"))
         self.readingProgressSlider = wx.Slider(
-            panel,
+            reader_panel,
             -1,
             style=wx.SL_HORIZONTAL,  # | wx.SL_LABELS
         )
@@ -387,7 +450,12 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         rgtSizer.Add(rgtBottomSizer, 0, wx.ALL | wx.EXPAND, 4)
         mainSizer.Add(lftSizer, 0, wx.ALL | wx.EXPAND, 10)
         mainSizer.Add(rgtSizer, 1, wx.ALL | wx.EXPAND, 10)
-        panel.SetSizer(mainSizer)
+        reader_panel.SetSizer(mainSizer)
+        homeSizer = wx.BoxSizer(wx.VERTICAL)
+        homeSizer.Add(self.homeList, 1, wx.EXPAND | wx.ALL, 10)
+        homeSizer.Add(reader_panel, 1, wx.EXPAND)
+        panel.SetSizer(homeSizer)
+        self.homeList.Hide()
         panel.Layout()
 
         # And also use a sizer to manage the size of the panel such
@@ -421,6 +489,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             self.Maximize()
         # XXX sent explicitly to disable items upon startup
         reader_book_unloaded.send(self.reader)
+        self.show_home()
 
     def set_content_view_font(self):
         configured_text_style = self.get_content_view_text_style()
@@ -486,11 +555,83 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
 
     @gui_thread_safe
     def book_loaded_handler(self, sender):
+        self.show_reader()
         self.invoke_load_handlers()
 
     def open_uri(self, uri, callback=None):
+        if uri.format != "chapter-folder":
+            self._chapter_folder_continuous_reading = False
         self.unloadCurrentEbook()
         ResourceLoader(self, uri, callback=callback or self.default_book_loaded_callback)
+
+    def open_chapter_folder(self, folder):
+        self._chapter_folder_continuous_reading = False
+        uri = DocumentUri(format="chapter-folder", path=folder, openner_args={})
+        self.open_uri(uri, callback=self.show_chapter_folder_list)
+
+    def is_chapter_folder_document(self):
+        return self.reader.ready and getattr(
+            self.reader.document, "is_chapter_folder", False
+        )
+
+    def is_chapter_folder_continuous_reading(self):
+        return (
+            self.is_chapter_folder_document()
+            and self._chapter_folder_continuous_reading
+        )
+
+    def can_advance_from_chapter_content(self):
+        """Ordinary content navigation never opens the next TXT chapter."""
+        return not self.is_chapter_folder_document()
+
+    def show_chapter_folder_list(self):
+        if not self.is_chapter_folder_document():
+            return False
+        self._chapter_folder_continuous_reading = False
+        tts_service = wx.GetApp().service_handler.get_service("text_to_speech")
+        if tts_service and tts_service.is_reading:
+            tts_service.stop_speech(user_requested=True)
+        self.tocTreeSetSelection(self.reader.active_section)
+        self.tocTreeCtrl.SetFocus()
+        self.set_status("章节列表：上下方向键选择，回车打开，菜单键可连续朗读")
+        return True
+
+    def _get_selected_chapter_section(self):
+        section = self.toc_tree_manager.get_selected_item_data()
+        if section is not None and section.is_root:
+            section = section.first_child
+        return section
+
+    def onChapterFolderContextMenu(self, event):
+        if not self.is_chapter_folder_document():
+            event.Skip()
+            return
+        menu = wx.Menu()
+        item = menu.Append(wx.ID_ANY, "从当前章节连续阅读")
+        menu.Bind(
+            wx.EVT_MENU,
+            self.onStartChapterFolderContinuousReading,
+            id=item.GetId(),
+        )
+        self.tocTreeCtrl.PopupMenu(menu)
+        menu.Destroy()
+
+    def onStartChapterFolderContinuousReading(self, event):
+        section = self._get_selected_chapter_section()
+        if section is None:
+            wx.Bell()
+            return
+        tts_service = wx.GetApp().service_handler.get_service("text_to_speech")
+        if tts_service is None:
+            wx.Bell()
+            return
+        if tts_service.is_reading:
+            tts_service.stop_speech(user_requested=True)
+        self.reader.active_section = section
+        self.reader.go_to_page(section.pager.first, 0)
+        self._chapter_folder_continuous_reading = True
+        self.contentTextCtrl.SetFocusFromKbd()
+        tts_service.play_or_resume()
 
     def decrypt_document(self, uri):
         if uri.view_args.get("n_attempts"):
@@ -555,6 +696,8 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             self.onTextCtrlZoom(0, announce=False)
         self.clear_highlight()
         self.set_status(self._no_open_book_status)
+        if hasattr(self, "homeList"):
+            self.show_home()
         if true_unload_opt:
             sounds.close_document.play()
             # Translators: spoken message when the document has been closed
@@ -625,7 +768,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             should_navigate = not (tts_service and tts_service.is_reading) and all(
                 retval for _, retval in should_auto_navigate_to_next_page.send(self)
             )
-            if should_navigate:
+            if should_navigate and self.can_advance_from_chapter_content():
                 if (time.monotonic() - self._last_page_turn_time) <= 0.75:
                     return
                 self.reader.go_to_next()
@@ -686,7 +829,14 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
 
     def onTOCItemClick(self, event):
         selectedItem = event.GetItem()
-        self.reader.active_section = self.tocTreeCtrl.GetItemData(selectedItem)
+        section = self.tocTreeCtrl.GetItemData(selectedItem)
+        if self.is_chapter_folder_document() and section.is_root:
+            section = section.first_child
+        if section is None:
+            return
+        if self.is_chapter_folder_document():
+            self._chapter_folder_continuous_reading = False
+        self.reader.active_section = section
         self.reader.go_to_first_of_section()
         self.contentTextCtrl.SetFocus()
 

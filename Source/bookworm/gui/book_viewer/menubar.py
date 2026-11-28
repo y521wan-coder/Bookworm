@@ -12,9 +12,10 @@ from operator import ge, le
 from pathlib import Path
 
 import wx
+import wx.adv
 from slugify import slugify
 
-from bookworm import app, config, ocr, paths, qread, speech
+from bookworm import app, config, ocr, paths, qread, speech, zdsr_forum, audio_music
 from bookworm.commandline_handler import run_subcommand_in_a_new_process
 from bookworm.concurrency import call_threaded, process_worker
 from bookworm.document import READING_MODE_LABELS
@@ -42,6 +43,24 @@ from bookworm.signals import (
     reading_position_change,
 )
 from bookworm.utils import gui_thread_safe, restart_application
+
+
+class BookwormTrayIcon(wx.adv.TaskBarIcon):
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.open_id = wx.NewIdRef()
+        self.SetIcon(window.GetIcon(), "飞船阅读，正在后台运行")
+        self.Bind(wx.adv.EVT_TASKBAR_LEFT_DCLICK, lambda event: window.restore_from_tray())
+        self.Bind(wx.EVT_MENU, lambda event: window.restore_from_tray(), id=self.open_id)
+        self.Bind(wx.EVT_MENU, lambda event: window.request_exit(), id=wx.ID_EXIT)
+
+    def CreatePopupMenu(self):
+        menu = wx.Menu()
+        menu.Append(self.open_id, "打开飞船阅读主窗口")
+        menu.AppendSeparator()
+        menu.Append(wx.ID_EXIT, "退出飞船阅读")
+        return menu
 
 from . import recents_manager
 from .menu_constants import *
@@ -91,13 +110,27 @@ class FileMenu(BaseMenu):
         self.recentFilesMenu = wx.Menu()
         # a submenu to import books from external sources
         self.import_menu = wx.Menu()
+        # Keep infrequently used document actions accessible in one submenu.
+        self.collectionMenu = wx.Menu()
         # File menu
         # Translators: the label of an item in the application menubar
         self.Append(wx.ID_OPEN, _("Open...\tCtrl-O"))
+        self.Append(
+            OPEN_CHAPTER_FOLDER,
+            "打开章节文件夹...",
+            "把文件夹中的 TXT 文件作为章节列表打开",
+        )
+        self.Append(
+            OPEN_ZDSR_FORUM,
+            "争渡论坛",
+            "登录并浏览争渡论坛",
+        )
+        self.Append(AUDIO_MUSIC, "有声音乐", "搜索、试听并下载有声音乐")
+        self.Append(SEARCH_DOWNLOAD_BOOKS, "搜索并下载电子书...", "搜索并下载电子书")
         # Translators: the label of an item in the application menubar
-        self.Append(wx.ID_NEW, _("New Window...\tCtrl-N"))
-        self.AppendSeparator()
-        self.AppendSubMenu(
+        self.collectionMenu.Append(wx.ID_NEW, _("New Window...\tCtrl-N"))
+        self.collectionMenu.AppendSeparator()
+        self.collectionMenu.AppendSubMenu(
             self.import_menu,
             # translators, the label of an item in the application menubar
             _("i&mport"),
@@ -105,23 +138,23 @@ class FileMenu(BaseMenu):
             _("Import a book from an external resource"),
         )
         self.import_menu.Append(ImportMenuIds.qread, _("&Import QRD file"))
-        self.AppendSeparator()
+        self.collectionMenu.AppendSeparator()
         # Translators: the label of an item in the application menubar
-        self.Append(
+        self.collectionMenu.Append(
             BookRelatedMenuIds.pin_document, _("&Pin\tCtrl-P"), kind=wx.ITEM_CHECK
         )
         # Translators: the label of an item in the application menubar
-        self.Append(BookRelatedMenuIds.export, _("&Save As Plain Text..."))
-        self.AppendSeparator()
-        self.Append(
+        self.collectionMenu.Append(BookRelatedMenuIds.export, _("&Save As Plain Text..."))
+        self.collectionMenu.AppendSeparator()
+        self.collectionMenu.Append(
             BookRelatedMenuIds.closeCurrentFile,
             # Translators: the label of an item in the application menubar
             _("&Close Current Document\tCtrl-W"),
             # Translators: the help text of an item in the application menubar
             _("Close the currently open document"),
         )
-        self.AppendSeparator()
-        self.Append(
+        self.collectionMenu.AppendSeparator()
+        self.collectionMenu.Append(
             ViewerMenuIds.clear_documents_cache,
             # Translators: the label of an item in the application menubar
             _("C&lear Documents Cache..."),
@@ -130,8 +163,8 @@ class FileMenu(BaseMenu):
                 "Clear the document cache. Helps in fixing some issues with openning documents."
             ),
         )
-        self.AppendSeparator()
-        self.AppendSubMenu(
+        self.collectionMenu.AppendSeparator()
+        self.collectionMenu.AppendSubMenu(
             self.pinnedDocumentsMenu,
             # Translators: the label of an item in the application menubar
             _("Pi&nned Documents"),
@@ -146,7 +179,7 @@ class FileMenu(BaseMenu):
             # Translators: the help text of an item in the application menubar
             _("Clear the pinned documents list"),
         )
-        self.AppendSubMenu(
+        self.collectionMenu.AppendSubMenu(
             self.recentFilesMenu,
             # Translators: the label of an item in the application menubar
             _("&Recently Opened"),
@@ -173,6 +206,14 @@ class FileMenu(BaseMenu):
         self.Append(wx.ID_EXIT, _("Exit"))
         # Bind event handlers
         self.view.Bind(wx.EVT_MENU, self.onOpenEBook, id=wx.ID_OPEN)
+        self.view.Bind(
+            wx.EVT_MENU,
+            self.onOpenChapterFolder,
+            id=OPEN_CHAPTER_FOLDER,
+        )
+        self.view.Bind(wx.EVT_MENU, self.onOpenZdsrForum, id=OPEN_ZDSR_FORUM)
+        self.view.Bind(wx.EVT_MENU, self.onOpenAudioMusic, id=AUDIO_MUSIC)
+        self.view.Bind(wx.EVT_MENU, self.onSearchDownloadBooks, id=SEARCH_DOWNLOAD_BOOKS)
         self.view.Bind(wx.EVT_MENU, self.onNewWindow, id=wx.ID_NEW)
         self.view.Bind(wx.EVT_MENU, self.onImportQread, id=ImportMenuIds.qread)
         self.view.Bind(
@@ -194,7 +235,7 @@ class FileMenu(BaseMenu):
         )
         self.view.Bind(wx.EVT_MENU, self.onClearRecentFileList, id=wx.ID_CLEAR)
         self.view.Bind(wx.EVT_MENU, self.onPreferences, id=wx.ID_PREFERENCES)
-        self.view.Bind(wx.EVT_MENU, lambda e: self.view.onClose(e), id=wx.ID_EXIT)
+        self.view.Bind(wx.EVT_MENU, lambda e: self.view.request_exit(), id=wx.ID_EXIT)
         self.view.Bind(wx.EVT_CLOSE, lambda e: self.view.onClose(e), self.view)
         # Populate the submenues
         self.populate_pinned_documents_list()
@@ -203,10 +244,11 @@ class FileMenu(BaseMenu):
     def after_loading_book(self, sender):
         doc = sender.document
         if doc.uri.view_args.get("allow_pinning", True):
-            self.Check(BookRelatedMenuIds.pin_document, recents_manager.is_pinned(doc))
+            self.collectionMenu.Enable(BookRelatedMenuIds.pin_document, True)
+            self.collectionMenu.Check(BookRelatedMenuIds.pin_document, recents_manager.is_pinned(doc))
             self.populate_pinned_documents_list()
         else:
-            self.Enable(BookRelatedMenuIds.pin_document, False)
+            self.collectionMenu.Enable(BookRelatedMenuIds.pin_document, False)
         if doc.uri.view_args.get("add_to_recents", True):
             recents_manager.add_to_recents(doc)
             self.populate_recent_file_list()
@@ -235,6 +277,35 @@ class FileMenu(BaseMenu):
                 config.conf["history"]["last_folder"] = os.path.split(filename)[0]
                 config.save()
                 self.view.open_uri(DocumentUri.from_filename(filename))
+
+    def onOpenChapterFolder(self, event):
+        last_folder = config.conf["history"]["last_folder"]
+        if not os.path.isdir(last_folder):
+            last_folder = str(Path.home())
+        with wx.DirDialog(
+            self.view,
+            message="选择按章节拆分的 TXT 文件夹",
+            defaultPath=last_folder,
+            style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            folder = dialog.GetPath().strip()
+        if folder:
+            config.conf["history"]["last_folder"] = folder
+            config.save()
+            self.view.open_chapter_folder(folder)
+
+    def onOpenZdsrForum(self, event):
+        zdsr_forum.open_forum(self.view)
+
+    def onOpenAudioMusic(self, event):
+        audio_music.open_audio_music(self.view)
+
+    def onSearchDownloadBooks(self, event):
+        service = wx.GetApp().service_handler.get_service("book_sources")
+        if service is not None:
+            service.on_search(event)
 
     def onNewWindow(self, event):
         args = []
@@ -268,10 +339,10 @@ class FileMenu(BaseMenu):
     def onClearPinDocuments(self, event):
         recents_manager.clear_pinned()
         self.populate_pinned_documents_list()
-        self.Check(BookRelatedMenuIds.pin_document, False)
+        self.collectionMenu.Check(BookRelatedMenuIds.pin_document, False)
 
     def onPinDocument(self, event):
-        if self.IsChecked(event.GetId()):
+        if self.collectionMenu.IsChecked(event.GetId()):
             recents_manager.pin(self.reader.document)
             sounds.pinning.play()
             speech.announce(_("Pinned"))
@@ -915,6 +986,7 @@ class MenubarProvider:
         self.__menus = [
             # Translators: the label of an item in the application menubar
             (0, self.fileMenu, _("&File")),
+            (2, self.fileMenu.collectionMenu, "收藏"),
             # Translators: the label of an item in the application menubar
             (5, self.searchMenu, _("&Search")),
             # Translators: the label of an item in the application menubar
@@ -945,7 +1017,15 @@ class MenubarProvider:
         self.SetAcceleratorTable(wx.AcceleratorTable(entries))
 
     def onClose(self, evt):
+        if not self._really_exiting and isinstance(evt, wx.CloseEvent) and evt.CanVeto():
+            self.hide_to_tray()
+            evt.Veto()
+            return
         try:
+            if self._tray_icon is not None:
+                self._tray_icon.RemoveIcon()
+                self._tray_icon.Destroy()
+                self._tray_icon = None
             self.unloadCurrentEbook()
             close_browseable_messages()
             self.Destroy()
@@ -955,6 +1035,23 @@ class MenubarProvider:
                 "An unhandled error was occurred while exiting Bookworm", exc_info=True
             )
             wx.Abort()
+
+    def hide_to_tray(self):
+        if self._tray_icon is None:
+            self._tray_icon = BookwormTrayIcon(self)
+        self.Hide()
+
+    def restore_from_tray(self):
+        self.Show(True)
+        self.Raise()
+        if self._tray_icon is not None:
+            self._tray_icon.RemoveIcon()
+            self._tray_icon.Destroy()
+            self._tray_icon = None
+
+    def request_exit(self):
+        self._really_exiting = True
+        self.Close()
 
     def get_content_text_ctrl_context_menu(self):
         menu = wx.Menu()

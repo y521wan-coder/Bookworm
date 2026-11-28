@@ -53,6 +53,11 @@ class ImportMenuIds(enum.IntEnum):
 
 
 FOCUS_TABLE_OF_CONTENTS = next(ID_GEN)
+# Allocate new ids after every pre-existing generated id for compatibility.
+OPEN_CHAPTER_FOLDER = next(ID_GEN)
+OPEN_ZDSR_FORUM = next(ID_GEN)
+SEARCH_DOWNLOAD_BOOKS = next(ID_GEN)
+AUDIO_MUSIC = next(ID_GEN)
 
 
 KEYBOARD_SHORTCUTS = {

@@ -16,7 +16,14 @@ config_spec = StringIO(
 [history]
     recent_terms = list(default=list())
     last_folder = string(default="")
+    book_download_folder = string(default="")
     set_file_assoc = integer(default=0)
+[zdsr_forum]
+    post_view_mode = option("classic", "list", default="classic")
+    escape_closes = boolean(default=True)
+    recent_pages_json = string(default="[]")
+    favorites_json = string(default="[]")
+    search_history_json = string(default="[]")
 [appearance]
     apply_text_styles = boolean(default=True)
     start_maximized = boolean(default=False)
