@@ -129,9 +129,14 @@ class NavigationProvider:
         now = time.time()
         last_press = self._key_press_record.get(key_code)
         # WHY: Use the view's gatekeeper methods for all position logic.
-        num_lines = self.view.get_line_number(self.view.get_last_position())
         _curr_page = self.reader.current_page
+        position = self.view.get_insertion_point()
+        line_start, line_end = self.view.get_containing_line(position)
         if key_code == wx.WXK_UP:
+            # Most caret moves are away from the first logical line. Avoid
+            # asking RichEdit to lay out a long document for those moves.
+            if line_start != 0:
+                return
             is_first_line = self.view.get_line_number() == 0
             if not is_first_line:
                 return
@@ -141,7 +146,11 @@ class NavigationProvider:
                     self.view.set_insertion_point(self.view.get_last_position())
             self._key_press_record[key_code] = now
         elif key_code == wx.WXK_DOWN:
-            is_last_line = self.view.get_line_number() == num_lines
+            if line_end != self.view.get_last_position():
+                return
+            is_last_line = self.view.get_line_number() == self.view.get_line_number(
+                self.view.get_last_position()
+            )
             if not is_last_line:
                 return
             if (last_press is not None) and (now - last_press) <= DKEY_TIMEOUT:

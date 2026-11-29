@@ -19,6 +19,7 @@ import requests
 import wx
 
 from bookworm import paths
+from bookworm.feedback_sounds import play_failure, play_success
 from bookworm.local_music import LocalMusicDialog, play_order
 
 SEARCH_URL = "https://music.163.com/api/search/get"
@@ -181,7 +182,7 @@ class MusicLibrary:
         temp.replace(self.path)
 
 
-def resolve_url(script: Path, song: Song) -> str:
+def resolve_url(script: Path, song: Song, lossless: bool = False) -> str:
     node = Path(sys.executable).parent / "_internal" / "node.exe"
     if not node.is_file():
         found = shutil.which("node")
@@ -189,7 +190,7 @@ def resolve_url(script: Path, song: Song) -> str:
             raise RuntimeError("缺少音乐源运行环境 Node.js。")
         node = Path(found)
     bridge = paths.resources_path("music_source_bridge.js")
-    payload = {"script": script.read_text(encoding="utf-8-sig"), "song": song.__dict__}
+    payload = {"script": script.read_text(encoding="utf-8-sig"), "song": song.__dict__, "lossless": lossless}
     completed = subprocess.run(
         [str(node), "--permission", f"--allow-fs-read={bridge}", "--allow-net", str(bridge)],
         input=json.dumps(payload, ensure_ascii=False), text=True, capture_output=True,
@@ -207,7 +208,7 @@ def resolve_url(script: Path, song: Song) -> str:
     return url
 
 
-def download_audio(url: str, target: Path) -> Path:
+def download_audio(url: str, target: Path, lossless: bool = False, progress=None) -> Path:
     temp = target.with_name(target.name + ".part")
     try:
         with requests.get(url, stream=True, timeout=(10, 45), headers={"User-Agent": "Mozilla/5.0"}) as response:
@@ -216,11 +217,24 @@ def download_audio(url: str, target: Path) -> Path:
             if "text/html" in content_type or "application/json" in content_type:
                 raise RuntimeError("音源返回的是网页或错误信息，不是音频。")
             with temp.open("wb") as output:
+                total = int(response.headers.get("Content-Length") or 0)
+                received = 0
+                last_percent = -1
                 for chunk in response.iter_content(1024 * 256):
                     if chunk:
                         output.write(chunk)
+                        received += len(chunk)
+                        if progress and total > 0:
+                            percent = min(100, int(received * 100 / total))
+                            if percent != last_percent:
+                                progress(percent)
+                                last_percent = percent
         if temp.stat().st_size == 0:
             raise RuntimeError("下载的音频为空。")
+        if lossless:
+            with temp.open("rb") as audio:
+                if audio.read(4) != b"fLaC":
+                    raise RuntimeError("音源返回的不是无损 FLAC 音频。")
         temp.replace(target)
         return target
     except Exception:
@@ -228,14 +242,22 @@ def download_audio(url: str, target: Path) -> Path:
         raise
 
 
-def download_from_sources(song: Song, sources: list[Path], target: Path) -> tuple[Path, str]:
+def download_from_sources(song: Song, sources: list[Path], target: Path, lossless: bool = False, progress=None) -> tuple[Path, str]:
     if not sources:
         raise RuntimeError("没有可用音源。")
     failures = []
     for source in sources:
         try:
-            url = resolve_url(source, song)
-            return download_audio(url, target), source.stem.removeprefix("音乐源_")
+            url = resolve_url(source, song, lossless=lossless) if lossless else resolve_url(source, song)
+            if progress:
+                progress(None)
+            if progress:
+                saved = download_audio(url, target, lossless=lossless, progress=progress)
+            elif lossless:
+                saved = download_audio(url, target, lossless=True)
+            else:
+                saved = download_audio(url, target)
+            return saved, source.stem.removeprefix("音乐源_")
         except (OSError, ValueError, RuntimeError, requests.RequestException, subprocess.TimeoutExpired) as exc:
             failures.append(f"{source.stem.removeprefix('音乐源_')}：{str(exc)[:100]}")
     raise RuntimeError("所有音源均未能取得音频。\n" + "\n".join(failures))
@@ -252,6 +274,8 @@ class AudioMusicDialog(wx.Dialog):
         self._parent_entry: BrowseEntry | None = None
         self._view_label = ""
         self._busy = False
+        self._download_active = False
+        self._download_percent = None
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
         source_row = wx.BoxSizer(wx.HORIZONTAL)
@@ -353,18 +377,35 @@ class AudioMusicDialog(wx.Dialog):
         menu.Destroy()
 
     def _on_dialog_key(self, event):
+        if self._download_active and not event.HasAnyModifiers():
+            key = event.GetKeyCode()
+            raw = getattr(event, "GetRawKeyCode", lambda: None)()
+            flags = getattr(event, "GetRawKeyFlags", lambda: 0)()
+            if key == wx.WXK_NUMPAD8 or raw == 0x68 or (key == wx.WXK_UP and flags and not flags & 0x01000000):
+                from bookworm import speech
+                speech.announce(self._download_status_text(), urgent=True)
+                return
         if event.GetKeyCode() == wx.WXK_BACK and not event.HasAnyModifiers():
             focused = wx.Window.FindFocus()
-            if focused == self.keyword and self.keyword.GetValue():
+            if isinstance(focused, wx.TextCtrl) and focused.IsEditable():
                 event.Skip()
                 return
             self._back()
             return
         event.Skip()
 
+    def _download_status_text(self):
+        return f"当前进度 {self._download_percent}%" if self._download_percent is not None else "任务正在处理"
+
+    def _set_download_percent(self, percent):
+        if not self._download_active:
+            return
+        self._download_percent = percent
+        self.SetTitle(self._download_status_text())
+
     def _refresh_sources(self):
         self.source_files = self.sources.list()
-        self.source_choice.Set(["全部来源（按顺序尝试）"] + [p.stem.removeprefix("音乐源_") for p in self.source_files])
+        self.source_choice.Set(["全部来源（按顺序尝试）", "无损音乐（全部来源）"] + [p.stem.removeprefix("音乐源_") for p in self.source_files])
         self.source_choice.SetSelection(0)
 
     def _import(self, event):
@@ -378,7 +419,7 @@ class AudioMusicDialog(wx.Dialog):
             wx.MessageBox(str(exc), "导入失败", wx.OK | wx.ICON_ERROR, self)
             return
         self._refresh_sources()
-        self.source_choice.SetSelection(self.source_files.index(imported) + 1)
+        self.source_choice.SetSelection(self.source_files.index(imported) + 2)
         self.status.SetLabel(f"已导入 {imported.stem}。")
 
     def _run(self, work, done):
@@ -399,6 +440,10 @@ class AudioMusicDialog(wx.Dialog):
         if not self:
             return
         if error:
+            if self._download_active:
+                self._download_active = False
+                self.SetTitle("有声音乐")
+            play_failure()
             self.status.SetLabel("操作失败：" + error[:200])
             wx.MessageBox(error, "有声音乐", wx.OK | wx.ICON_ERROR, self)
         else:
@@ -544,6 +589,8 @@ class AudioMusicDialog(wx.Dialog):
         self.status.SetLabel(f"已从我的列表移除：{song.name}")
 
     def _audio(self, play: bool, mode="single"):
+        if self._busy:
+            return
         index = self.results.GetFirstSelected()
         source_index = self.source_choice.GetSelection()
         if index < 0 or source_index < 0 or self.entries:
@@ -551,37 +598,50 @@ class AudioMusicDialog(wx.Dialog):
             return
         song = self.songs[index]
         remaining = [self.songs[position] for position in play_order(len(self.songs), index, mode)[1:]]
-        sources = self.source_files if source_index == 0 else [self.source_files[source_index - 1]]
-        filename = _safe_name(f"{song.name} - {song.singer}") + ".mp3"
+        lossless = source_index == 1
+        sources = self.source_files if source_index < 2 else [self.source_files[source_index - 2]]
+        extension = ".flac" if lossless else ".mp3"
+        filename = _safe_name(f"{song.name} - {song.singer}") + extension
         if play:
             target = Path(tempfile.gettempdir()) / "BookwormMusic" / filename
             target.parent.mkdir(parents=True, exist_ok=True)
         else:
-            with wx.FileDialog(self, "保存音频", defaultFile=filename, wildcard="MP3 音频 (*.mp3)|*.mp3|所有文件 (*.*)|*.*", style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dialog:
+            wildcard = "FLAC 无损音频 (*.flac)|*.flac|所有文件 (*.*)|*.*" if lossless else "MP3 音频 (*.mp3)|*.mp3|所有文件 (*.*)|*.*"
+            with wx.FileDialog(self, "保存音频", defaultFile=filename, wildcard=wildcard, style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dialog:
                 if dialog.ShowModal() != wx.ID_OK:
                     return
                 target = Path(dialog.GetPath())
         self.status.SetLabel("正在解析并获取音频，请稍候...")
+        self._download_active = True
+        self._set_download_percent(None)
+        def progress(percent):
+            wx.CallAfter(self._set_download_percent, percent)
         def work():
-            return download_from_sources(song, sources, target)
+            return download_from_sources(song, sources, target, lossless=lossless, progress=progress)
         def done(result):
+            self._download_active = False
+            self.SetTitle("有声音乐")
             saved, source_name = result
+            if not play:
+                play_success()
             self.status.SetLabel(f"已保存：{saved}" if not play else "即将使用内置播放器播放。")
             if play:
                 from bookworm.media_player import open_media_player
                 def next_track():
                     while remaining:
                         following = remaining.pop(0)
-                        next_name = _safe_name(f"{following.name} - {following.singer}") + ".mp3"
+                        next_name = _safe_name(f"{following.name} - {following.singer}") + extension
                         next_target = Path(tempfile.gettempdir()) / "BookwormMusic" / next_name
                         next_target.parent.mkdir(parents=True, exist_ok=True)
                         try:
-                            return download_from_sources(following, sources, next_target)[0]
+                            return (download_from_sources(following, sources, next_target, lossless=True) if lossless else download_from_sources(following, sources, next_target))[0]
                         except (OSError, RuntimeError):
                             continue
                     return None
                 open_media_player(self, saved, "有声音乐播放器", next_track if remaining else None)
-        self._run(work, done)
+        def finished(result):
+            done(result)
+        self._run(work, finished)
 
 
 def open_audio_music(parent):

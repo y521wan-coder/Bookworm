@@ -173,6 +173,10 @@ class LocalMusicDialog(wx.Dialog):
     def _on_dialog_key(self, event):
         key = event.GetKeyCode()
         if key == wx.WXK_BACK and not event.HasAnyModifiers():
+            focused = wx.Window.FindFocus()
+            if isinstance(focused, wx.TextCtrl) and focused.IsEditable():
+                event.Skip()
+                return
             self.Close()
             return
         if self.player is not None and wx.Window.FindFocus() == self.playback_control and not event.HasAnyModifiers():

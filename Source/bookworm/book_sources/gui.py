@@ -115,10 +115,10 @@ class BookSearchDialog(wx.Dialog):
         )
         self.results_list.SetName("搜索结果")
         self.results_list.InsertColumn(0, "书名", width=220)
-        self.results_list.InsertColumn(1, "作者", width=130)
-        self.results_list.InsertColumn(2, "类型", width=100)
+        self.results_list.InsertColumn(1, "最新章节", width=260)
+        self.results_list.InsertColumn(2, "作者", width=130)
         self.results_list.InsertColumn(3, "书源", width=170)
-        self.results_list.InsertColumn(4, "最新章节", width=260)
+        self.results_list.InsertColumn(4, "类型", width=100)
         outer.Add(self.results_list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
 
         self.status = wx.StaticText(panel, label="正在读取内置书源...")
@@ -369,10 +369,10 @@ class BookSearchDialog(wx.Dialog):
         self.results_list.DeleteAllItems()
         for result in results:
             row = self.results_list.InsertItem(self.results_list.GetItemCount(), result.name)
-            self.results_list.SetItem(row, 1, result.author)
-            self.results_list.SetItem(row, 2, result.kind)
+            self.results_list.SetItem(row, 1, result.last_chapter)
+            self.results_list.SetItem(row, 2, result.author)
             self.results_list.SetItem(row, 3, result.source_name)
-            self.results_list.SetItem(row, 4, result.last_chapter)
+            self.results_list.SetItem(row, 4, result.kind)
         self.status.SetLabel(
             f"{action}完成，共找到 {len(results)} 本书。"
             if results
@@ -391,10 +391,10 @@ class BookSearchDialog(wx.Dialog):
         for result in new_results:
             self.results.append(result)
             row = self.results_list.InsertItem(self.results_list.GetItemCount(), result.name)
-            self.results_list.SetItem(row, 1, result.author)
-            self.results_list.SetItem(row, 2, result.kind)
+            self.results_list.SetItem(row, 1, result.last_chapter)
+            self.results_list.SetItem(row, 2, result.author)
             self.results_list.SetItem(row, 3, result.source_name)
-            self.results_list.SetItem(row, 4, result.last_chapter)
+            self.results_list.SetItem(row, 4, result.kind)
         if self.results_list.GetFirstSelected() == -1:
             self.results_list.SetItemState(0, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
 
@@ -458,6 +458,7 @@ class BookSearchDialog(wx.Dialog):
         operation_id = self._begin_operation()
         self._download_in_progress = True
         self._download_progress_message = f"正在准备下载《{result.name}》..."
+        self.SetTitle("任务正在处理")
         self.status.SetLabel(self._download_progress_message)
         cancel_event = self._cancel_event
 
@@ -535,6 +536,9 @@ class BookSearchDialog(wx.Dialog):
         if self._is_current(operation_id):
             self._download_progress_message = message
             self.status.SetLabel(message)
+            import re
+            match = re.search(r"(\d+)%", message)
+            self.SetTitle(f"当前进度 {match.group(1)}%" if match else "任务正在处理")
 
     def _finish_download_error(
         self, operation_id: int, source_name: str, error: Exception
@@ -542,11 +546,14 @@ class BookSearchDialog(wx.Dialog):
         if not self._is_current(operation_id):
             return
         self._download_in_progress = False
+        self.SetTitle("搜索并下载电子书")
         self._set_busy(False)
         if isinstance(error, BookDownloadCancelled):
             self._download_progress_message = "下载已取消。"
             self.status.SetLabel(self._download_progress_message)
             return
+        from bookworm.feedback_sounds import play_failure
+        play_failure()
         detail = str(error) if isinstance(error, BookSourceError) else f"未知错误：{error}"
         message = (
             f"从书源“{source_name}”下载失败：{detail}\n\n"
@@ -561,7 +568,10 @@ class BookSearchDialog(wx.Dialog):
     def _finish_download(self, operation_id: int, saved_path: Path):
         if not self._is_current(operation_id):
             return
+        from bookworm.feedback_sounds import play_success
+        play_success()
         self._download_in_progress = False
+        self.SetTitle("搜索并下载电子书")
         self._set_busy(False)
         self._download_progress_message = f"下载完成：{saved_path}"
         self.status.SetLabel(self._download_progress_message)
@@ -585,7 +595,7 @@ class BookSearchDialog(wx.Dialog):
             return
         if event.GetKeyCode() == wx.WXK_BACK and not event.HasAnyModifiers():
             focused = wx.Window.FindFocus()
-            if focused == self.keyword and self.keyword.GetValue():
+            if focused == self.keyword:
                 event.Skip()
                 return
             if self.cancel_button.IsEnabled():

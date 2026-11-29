@@ -106,10 +106,32 @@ def test_repeated_down_arrow_at_chapter_end_stays_in_chapter():
     provider.view = SimpleNamespace(
         get_line_number=lambda *args: 5,
         get_last_position=lambda: 100,
+        get_insertion_point=lambda: 100,
+        get_containing_line=lambda position: (90, 100),
         can_advance_from_chapter_content=lambda: False,
     )
     provider._key_press_record = {book_viewer.wx.WXK_DOWN: time.time()}
     provider._auto_navigate(None, book_viewer.wx.WXK_DOWN)
+    provider.reader.go_to_next.assert_not_called()
+
+
+@pytest.mark.parametrize("key,position,bounds", [
+    (book_viewer.wx.WXK_UP, 50, (40, 60)),
+    (book_viewer.wx.WXK_DOWN, 50, (40, 60)),
+])
+def test_ordinary_arrow_navigation_avoids_richedit_end_layout(key, position, bounds):
+    provider = object.__new__(NavigationProvider)
+    provider.reader = SimpleNamespace(current_page=0, go_to_prev=Mock(), go_to_next=Mock())
+    provider.view = SimpleNamespace(
+        get_insertion_point=lambda: position,
+        get_containing_line=lambda value: bounds,
+        get_last_position=lambda: 100,
+        get_line_number=Mock(side_effect=AssertionError("unexpected RichEdit layout")),
+    )
+    provider._key_press_record = {}
+    provider._auto_navigate(None, key)
+    provider.view.get_line_number.assert_not_called()
+    provider.reader.go_to_prev.assert_not_called()
     provider.reader.go_to_next.assert_not_called()
 
 

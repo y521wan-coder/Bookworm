@@ -151,6 +151,10 @@ class MediaPlayerDialog(wx.Dialog):
             return
         key = event.GetKeyCode()
         if key == wx.WXK_BACK:
+            focused = wx.Window.FindFocus()
+            if isinstance(focused, wx.TextCtrl) and focused.IsEditable():
+                event.Skip()
+                return
             self.Close()
         elif key == wx.WXK_UP:
             self.status.SetLabel(f"音量 {self.player.volume_change(5)}%")

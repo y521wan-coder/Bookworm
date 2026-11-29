@@ -708,7 +708,12 @@ class BookSourceEngine:
             nodes = _extract_values(document, rules.get("chapterList", ""), want_nodes=True)
             for node in nodes:
                 name = _extract_text(node, rules.get("chapterName", ""))
-                raw_url = _extract_text(node, rules.get("chapterUrl", ""))
+                url_rule = str(rules.get("chapterUrl", ""))
+                raw_url = (
+                    _expand_template(url_rule, context=node, base_url=spec.url)
+                    if "{{" in url_rule
+                    else _extract_text(node, url_rule)
+                )
                 chapter_url = self._absolute_url(raw_url, spec.url)
                 if name and chapter_url and chapter_url not in seen_urls:
                     chapters.append(Chapter(name=name, url=chapter_url))
@@ -735,6 +740,20 @@ class BookSourceEngine:
             seen_urls.add(next_url)
             spec = self._request_spec(next_url, base_url=chapter.url)
             document = _parse_document(self._fetch(spec))
+            if self.base_url.rstrip("/") == "https://www.qimao.com":
+                reader = document.select_one(".reader-box")
+                article = reader.select_one(".article") if reader else None
+                if article is None:
+                    from .qimao_content import fetch_qimao_content
+
+                    try:
+                        content = fetch_qimao_content(self.session, spec.url, self.timeout)
+                    except Exception as exc:
+                        raise BookSourceError("七猫章节正文获取失败，请稍后重试。") from exc
+                    pages.append(_html_to_text(content) if content.lstrip().startswith("<") else content)
+                else:
+                    pages.append(_html_to_text(str(article)))
+                break
             content = _extract_text(document, rules.get("content", ""), html_content=True)
             replace_rule = str(rules.get("replaceRegex") or "")
             if replace_rule:
@@ -969,6 +988,22 @@ def search_multiple_sources(
             return exact or results
         except BookSourceError:
             return []
+
+    if candidates and candidates[0].get("bookSourceUrl") == "https://www.qimao.com":
+        preferred = candidates.pop(0)
+        preferred_results = [
+            result for result in search_source(preferred)
+            if result.name.replace("\n", "").strip().casefold() == normalized_keyword
+        ]
+        completed += 1
+        if preferred_results:
+            if on_results:
+                on_results(preferred_results)
+            if progress:
+                progress(completed, total, len(preferred_results), preferred["bookSourceName"])
+            return preferred_results
+        if progress:
+            progress(completed, total, 0, preferred["bookSourceName"])
 
     for batch_index, offset in enumerate(range(0, total, batch_size)):
         if cancel_event and cancel_event.is_set():

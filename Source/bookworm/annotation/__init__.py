@@ -236,6 +236,11 @@ class AnnotationService(BookwormService):
         event.Skip(True)
         if not self.reader.ready:
             return
+        if not (
+            config.conf["annotation"]["audable_indication_of_annotations_when_navigating_text"]
+            or config.conf["annotation"]["spoken_indication_of_annotations_when_navigating_text"]
+        ):
+            return
         # Convert the real position from the event to a clean position.
         clean_position = self.view.control_to_view_position(event.Position)
         if clean_position < 0:
@@ -278,7 +283,8 @@ class AnnotationService(BookwormService):
                 )
             if condition:
                 evtdata["comment"] = True
-        wx.CallAfter(self._process_caret_move, evtdata)
+        if evtdata:
+            wx.CallAfter(self._process_caret_move, evtdata)
 
     def _process_caret_move(self, evtdata):
         if not any(evtdata.values()):

@@ -88,6 +88,7 @@ HIDDEN_IMPORTS = [
     "win32cred",
     "win32timezone",
     "vlc",
+    "soundcard",
 ]
 for package_with_submodules in HIDDEN_SUBMODULES:
     HIDDEN_IMPORTS += collect_submodules(package_with_submodules)

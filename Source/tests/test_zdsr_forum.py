@@ -5,6 +5,13 @@ import pytest
 import wx
 
 from bookworm import zdsr_forum
+
+
+def test_floor_labels_can_be_shown_or_hidden():
+    post = zdsr_forum.ForumPost("2楼 张三", "内容", ())
+    assert zdsr_forum._post_label(post, 1, True) == "2楼沙发 张三"
+    assert zdsr_forum._post_label(post, 1, False) == "张三"
+    assert zdsr_forum._post_label(zdsr_forum.ForumPost("李四", "内容", ()), 2, True) == "3楼地板 李四"
 from bookworm.gui.book_viewer.menubar import FileMenu
 
 AUTHENTICATED_HOME = """
@@ -598,7 +605,7 @@ def test_thread_opens_floor_list_then_full_post_then_returns_to_same_floor():
     assert "第一楼完整内容" in dialog.link_list.items[0]
     assert dialog.link_list.focused
     assert dialog.link_list.name == "帖子"
-    assert dialog.link_list.items[0].startswith("楼主：")
+    assert dialog.link_list.items[0].startswith("1楼楼主：")
     assert dialog.link_list.items[-1] == "回复帖子"
     dialog.Layout.assert_called_once_with()
     assert dialog._content_panel.layouts == 1

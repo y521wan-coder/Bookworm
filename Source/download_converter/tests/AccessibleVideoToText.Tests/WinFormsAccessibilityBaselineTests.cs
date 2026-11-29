@@ -76,15 +76,15 @@ public sealed class WinFormsAccessibilityBaselineTests
 
             var tabs = controls.OfType<TabControl>().Single();
             Assert.AreEqual(3, tabs.TabIndex);
-            Assert.AreEqual(1, tabs.TabPages.Count);
-            Assert.AreEqual("状态与日志", tabs.TabPages[0].Text);
+            Assert.AreEqual(0, tabs.TabPages.Count);
+            Assert.IsFalse(tabs.Visible);
+            Assert.IsNotNull(AllMenuItems(form.MainMenuStrip!).Single(item => item.Text == "状态与日志(&L)"));
             Assert.IsFalse(controls.OfType<ListView>().Any());
             var queueMenu = AllMenuItems(form.MainMenuStrip!).Single(item => item.Text == "显示任务队列(&Q)");
             queueMenu.Checked = true;
             controls = Descendants(form).ToArray();
-            Assert.AreEqual(2, tabs.TabPages.Count);
+            Assert.AreEqual(1, tabs.TabPages.Count);
             Assert.AreEqual("任务队列", tabs.TabPages[0].Text);
-            Assert.AreEqual("状态与日志", tabs.TabPages[1].Text);
             var queue = controls.OfType<ListView>().Single();
             Assert.AreEqual(View.Details, queue.View);
             Assert.IsFalse(queue.OwnerDraw);
@@ -93,8 +93,6 @@ public sealed class WinFormsAccessibilityBaselineTests
 
             var progress = controls.OfType<ProgressBar>().Single();
             Assert.AreEqual("当前任务进度", progress.AccessibleName);
-            var results = controls.OfType<TextBox>().Single(textBox => textBox.Multiline && textBox.ReadOnly);
-            Assert.AreEqual("状态与日志", results.AccessibleName);
 
             foreach (var button in controls.OfType<Button>())
             {

@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 
 from bookworm.logger import logger
 from bookworm import config
+from bookworm.feedback_sounds import play_failure, play_success
 
 try:
     import win32cred
@@ -91,6 +92,22 @@ class ForumPost:
 
 def _post_author(heading):
     return re.sub(r"^\s*\d+楼\s*", "", heading).strip() or heading
+
+
+def _post_label(post, index, show_floor_labels):
+    author = _post_author(post.heading)
+    if not show_floor_labels:
+        return author
+    match = re.match(r"\s*(\d+)楼", post.heading)
+    floor = int(match.group(1)) if match else index + 1
+    title = {1: "楼主", 2: "沙发", 3: "地板"}.get(floor, "")
+    if author in {"楼主", "二楼", "三楼", f"{floor}楼"}:
+        return f"{floor}楼{title}"
+    return f"{floor}楼{title} {author}"
+
+
+def _show_floor_labels():
+    return config.conf is None or config.conf["zdsr_forum"]["show_floor_labels"]
 
 
 def _find_named_link(label, *pages):
@@ -986,7 +1003,8 @@ class ZdsrForumDialog(wx.Dialog):
         self.page_text.SetValue(page.text if show_page_text else "")
         self.page_text.SetInsertionPoint(0)
         summary_limit = 256 if self._post_view_mode == "classic" else 120
-        post_labels = [f"{_post_author(post.heading)}：{post.text[:summary_limit]}" for post in page.posts]
+        show_floor_labels = _show_floor_labels()
+        post_labels = [f"{_post_label(post, index, show_floor_labels)}：{post.text[:summary_limit]}" for index, post in enumerate(page.posts)]
         labels = post_labels + [link.label for link in page.links]
         if page.posts and is_thread_url(page.url):
             labels.append("回复帖子")
@@ -1016,7 +1034,7 @@ class ZdsrForumDialog(wx.Dialog):
         selected = self.link_list.GetSelection()
         if self._page and 0 <= selected < len(self._page.posts):
             post = self._page.posts[selected]
-            self.page_text.SetValue(f"{_post_author(post.heading)}：{post.text}")
+            self.page_text.SetValue(f"{_post_label(post, selected, _show_floor_labels())}：{post.text}")
             self.page_text.SetName("帖子正文")
             self.page_text.SetInsertionPoint(0)
             self.post_link_list.Set([link.label for link in post.links])
@@ -1109,7 +1127,7 @@ class ZdsrForumDialog(wx.Dialog):
                 return
         if key == wx.WXK_BACK and not event.HasAnyModifiers():
             focused = wx.Window.FindFocus()
-            if focused not in (self.search_input, self.username, self.password) or not focused.GetValue():
+            if not isinstance(focused, wx.TextCtrl) or not focused.IsEditable():
                 self._on_back(event)
                 return
         if key == wx.WXK_ESCAPE and config.conf["zdsr_forum"]["escape_closes"]:
@@ -1352,6 +1370,17 @@ class ZdsrForumDialog(wx.Dialog):
         setting["escape_closes"] = not setting["escape_closes"]
         config.save()
 
+    def _toggle_floor_labels(self):
+        setting = config.conf["zdsr_forum"]
+        setting["show_floor_labels"] = not setting["show_floor_labels"]
+        config.save()
+        if self._page is not None:
+            selected = self.link_list.GetSelection()
+            reading = self._reading_full_post
+            self._show_page(self._page, self._menu_kind, selected)
+            if reading:
+                self._show_selected_post()
+
     def _on_menu(self, _event):
         menu = wx.Menu()
         account = menu.Append(wx.ID_ANY, "登录注册或更换账号")
@@ -1378,6 +1407,9 @@ class ZdsrForumDialog(wx.Dialog):
         settings.Bind(wx.EVT_MENU, lambda event: self._set_post_view_mode("classic"), classic)
         settings.Bind(wx.EVT_MENU, lambda event: self._set_post_view_mode("list"), listing)
         settings.AppendSeparator()
+        floor_labels = settings.AppendCheckItem(wx.ID_ANY, "显示楼层、沙发和地板")
+        floor_labels.Check(config.conf["zdsr_forum"]["show_floor_labels"])
+        settings.Bind(wx.EVT_MENU, lambda event: self._toggle_floor_labels(), floor_labels)
         escape = settings.AppendCheckItem(wx.ID_ANY, "按 Esc 关闭论坛")
         escape.Check(config.conf["zdsr_forum"]["escape_closes"])
         settings.Bind(wx.EVT_MENU, lambda event: self._toggle_escape_closes(), escape)
@@ -1513,13 +1545,20 @@ class ZdsrForumDialog(wx.Dialog):
             except Exception as exc:
                 wx.CallAfter(self._finish_new_thread_error, operation_id, exc)
             else:
-                wx.CallAfter(self._finish_page, operation_id, page, previous, None)
+                wx.CallAfter(self._finish_new_thread, operation_id, page, previous)
 
         threading.Thread(target=worker, name="zdsr-forum-new-thread", daemon=True).start()
+
+    def _finish_new_thread(self, operation_id, page, previous):
+        if not self._is_current(operation_id):
+            return
+        play_success()
+        self._finish_page(operation_id, page, previous, None)
 
     def _finish_new_thread_error(self, operation_id, error):
         if not self._is_current(operation_id):
             return
+        play_failure()
         self._set_busy(False, str(error))
         wx.MessageBox(str(error), "争渡论坛", wx.OK | wx.ICON_ERROR, self)
 
@@ -1686,11 +1725,13 @@ class ZdsrForumDialog(wx.Dialog):
             return
         self._set_busy(False, "回复已提交。" if error is None else str(error))
         if error is None:
+            play_success()
             self._finish_page(operation_id, page, None)
             if page.posts:
                 self.link_list.SetSelection(len(page.posts) - 1)
                 self.link_list.SetFocus()
         else:
+            play_failure()
             wx.MessageBox(str(error), "指定回复", wx.OK | wx.ICON_ERROR, self)
 
     @staticmethod

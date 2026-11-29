@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using AccessibleVideoToText.Core;
+using System.Media;
 using AccessibleVideoToText.Infrastructure;
 using System.Windows.Forms.Automation;
 
@@ -257,11 +258,13 @@ public sealed class MainForm : Form
         var queueItem = new ToolStripMenuItem("显示任务队列(&Q)") { CheckOnClick = true };
         queueItem.CheckedChanged += (_, _) =>
         {
-            if (queueItem.Checked) taskTabs.TabPages.Insert(0, queuePage);
+            if (queueItem.Checked) taskTabs.TabPages.Add(queuePage);
             else taskTabs.TabPages.Remove(queuePage);
+            taskTabs.Visible = queueItem.Checked;
             removeButton.Visible = queueItem.Checked;
         };
-        fileMenu.DropDownItems.AddRange([openItem, queueItem, new ToolStripSeparator(), exitItem]);
+        var logItem = new ToolStripMenuItem("状态与日志(&L)", null, (_, _) => ShowStatusLog());
+        fileMenu.DropDownItems.AddRange([openItem, queueItem, logItem, new ToolStripSeparator(), exitItem]);
 
         var actionMenu = new ToolStripMenuItem("操作(&A)");
         var pasteItem = new ToolStripMenuItem("粘贴链接或资源管理器文件(&V)", null, (_, _) => PasteClipboardContent())
@@ -475,16 +478,10 @@ public sealed class MainForm : Form
         resultText.AccessibleDescription = "显示本次运行的非敏感状态、错误和结果摘要。";
         resultText.Text = "尚未处理任何任务。";
 
-        var statusPage = new TabPage("状态与日志")
-        {
-            AccessibleName = "状态与日志页"
-        };
-        statusPage.Controls.Add(resultText);
-
         taskTabs.Dock = DockStyle.Fill;
-        taskTabs.AccessibleName = "任务与状态页签";
+        taskTabs.AccessibleName = "任务队列页签";
         taskTabs.TabIndex = 3;
-        taskTabs.TabPages.Add(statusPage);
+        taskTabs.Visible = false;
 
         statusLabel.Text = "状态：空闲。请粘贴分享文本，或从资源管理器复制文件后按 Ctrl+V。";
         statusLabel.AutoSize = true;
@@ -553,6 +550,33 @@ public sealed class MainForm : Form
         layout.Controls.Add(buttonPanel, 0, 7);
         layout.Controls.Add(privacyLabel, 0, 8);
         return layout;
+    }
+
+    private void ShowStatusLog()
+    {
+        using var dialog = new Form
+        {
+            Text = "状态与日志",
+            AccessibleName = "状态与日志窗口",
+            StartPosition = FormStartPosition.CenterParent,
+            Size = new Size(760, 480)
+        };
+        var logView = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            AccessibleName = resultText.AccessibleName,
+            AccessibleDescription = resultText.AccessibleDescription,
+            Text = resultText.Text
+        };
+        dialog.Controls.Add(logView);
+        dialog.Shown += (_, _) => logView.Focus();
+        EventHandler updateLog = (_, _) => logView.Text = resultText.Text;
+        resultText.TextChanged += updateLog;
+        try { dialog.ShowDialog(this); }
+        finally { resultText.TextChanged -= updateLog; }
     }
 
     private void OpenFiles()
@@ -2934,6 +2958,12 @@ public sealed class MainForm : Form
         statusLabel.Text = $"状态：{message}";
         statusLabel.AccessibleDescription = message;
         AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+        if (actionRequired && (message.Contains("失败", StringComparison.Ordinal) ||
+            message.Contains("错误", StringComparison.Ordinal)))
+        {
+            try { SystemSounds.Hand.Play(); }
+            catch (Exception) { /* Sound must not affect task results. */ }
+        }
     }
 
     private async void ShowSettingsPlaceholder()

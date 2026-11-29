@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bookworm import paths
+from .qimao_source import QIMAO_SOURCE
 
 BUILTIN_SOURCE_FILENAME = "book_sources.json"
 USER_SOURCE_FILENAME = "book_sources.json"
@@ -136,6 +137,10 @@ class BookSourceStore:
         sources = self._read_and_validate(self.active_path)
         if compatible_only:
             sources = [source for source in sources if is_static_source_supported(source)]
+            sources = [QIMAO_SOURCE.copy()] + [
+                source for source in sources
+                if str(source.get("bookSourceUrl") or "").rstrip("/") != "https://www.qimao.com"
+            ]
         return sources
 
     def inspect(self, path: Path | None = None) -> SourceFileInfo:

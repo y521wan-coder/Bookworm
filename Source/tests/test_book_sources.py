@@ -1,4 +1,5 @@
 import json
+import base64
 from threading import Event
 from unittest.mock import Mock
 
@@ -26,6 +27,8 @@ from bookworm.book_sources.storage import (
     BookSourceValidationError,
     is_static_source_supported,
 )
+from bookworm.book_sources.qimao_content import fetch_qimao_content
+from bookworm.book_sources.qimao_source import QIMAO_SOURCE
 from bookworm.service.handler import BUILTIN_SERVICES
 from bookworm.document import create_document
 from bookworm.document.uri import DocumentUri
@@ -62,6 +65,39 @@ class FlakySession:
         if self.requests <= self.failures:
             raise requests.ReadTimeout("temporary timeout")
         return self.response
+
+
+def test_qimao_dynamic_chapter_content_and_identity():
+    from cryptography.hazmat.primitives import padding
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    chapter_url = "https://www.qimao.com/shuku/119155-17959505477400/"
+    expected = "凌霄大殿内，周围布置了重重禁制。"
+    padder = padding.PKCS7(128).padder()
+    padded = padder.update(expected.encode("utf-8")) + padder.finalize()
+    iv = b"0123456789abcdef"
+    encryptor = Cipher(algorithms.AES(b"242ccb8230d709e1"), modes.CBC(iv)).encryptor()
+    encoded = base64.b64encode(iv + encryptor.update(padded) + encryptor.finalize()).decode()
+    response = Mock()
+    response.json.return_value = {"data": {"id": "17959505477400", "content": encoded}}
+    session = Mock()
+    session.get.return_value = response
+    assert fetch_qimao_content(session, chapter_url, (4, 8)) == expected
+    assert session.get.call_args.kwargs["params"]["id"] == "119155"
+    response.json.return_value["data"]["id"] = "another-chapter"
+    with pytest.raises(ValueError, match="所选章节"):
+        fetch_qimao_content(session, chapter_url, (4, 8))
+
+
+def test_qimao_reader_uses_content_api_when_page_has_only_canvas(monkeypatch):
+    chapter = Chapter("第七千三百九十九章 两件事", "https://www.qimao.com/shuku/119155-17959505477400/")
+    page = FakeResponse('<div class="reader-box"><div class="qm-canvas-txt"></div></div>'
+                        '<div class="reader-box"><div class="article">别的小说</div></div>')
+    session = FakeSession({("GET", chapter.url): page})
+    engine = BookSourceEngine(QIMAO_SOURCE, session=session)
+    monkeypatch.setattr("bookworm.book_sources.qimao_content.fetch_qimao_content",
+                        lambda *_: "凌霄大殿内，周围布置了重重禁制。")
+    assert engine.get_chapter_content(chapter) == "凌霄大殿内，周围布置了重重禁制。"
 
 
 def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monkeypatch):
@@ -561,10 +597,11 @@ def test_store_imports_valid_sources_and_restores_builtin(tmp_path, html_source)
     assert store.inspect().is_custom is False
     info = store.import_file(imported)
     assert info.is_custom is True
-    assert store.load_sources()[0]["bookSourceName"] == "新书源"
+    assert store.load_sources()[0]["bookSourceName"] == "七猫中文网"
+    assert store.load_sources()[1]["bookSourceName"] == "新书源"
     restored = store.restore_builtin()
     assert restored.is_custom is False
-    assert store.load_sources()[0]["bookSourceName"] == "测试静态书源"
+    assert store.load_sources()[1]["bookSourceName"] == "测试静态书源"
 
 
 def test_store_rejects_files_with_only_executable_sources(tmp_path, html_source):

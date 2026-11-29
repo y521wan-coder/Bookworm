@@ -5,6 +5,29 @@ import pytest
 from bookworm import audio_music
 
 
+def test_lossless_retries_sources_until_flac(monkeypatch, tmp_path):
+    song = audio_music.Song("歌曲", "歌手", "专辑", "123")
+    sources = [tmp_path / "first.js", tmp_path / "second.js"]
+    tried = []
+
+    def resolve(source, _song, lossless=False):
+        assert lossless
+        tried.append(source)
+        return source.stem
+
+    def download(url, target, lossless=False):
+        assert lossless and target.suffix == ".flac"
+        if url == "first":
+            raise RuntimeError("不是 FLAC")
+        return target
+
+    monkeypatch.setattr(audio_music, "resolve_url", resolve)
+    monkeypatch.setattr(audio_music, "download_audio", download)
+    target = tmp_path / "song.flac"
+    assert audio_music.download_from_sources(song, sources, target, lossless=True) == (target, "second")
+    assert tried == sources
+
+
 def test_all_sources_retries_when_first_cannot_resolve(monkeypatch, tmp_path):
     song = audio_music.Song("歌曲", "歌手", "专辑", "123")
     first, second = Path("first.js"), Path("second.js")

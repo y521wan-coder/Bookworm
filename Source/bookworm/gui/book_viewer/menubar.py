@@ -1056,6 +1056,17 @@ class MenubarProvider:
             evt.Veto()
             return
         try:
+            hotkeys = getattr(self, "_recorder_hotkeys", None)
+            if hotkeys is not None:
+                hotkeys.close()
+            recorder_window = getattr(self, "_recorder_window", None)
+            session = getattr(recorder_window, "session", None)
+            if session and not session.done_event.is_set():
+                session.stop()
+                if session.mode == "tab" and not session._browser_ready:
+                    session._finish(RuntimeError("未选择录音标签页。"))
+                else:
+                    session.wait(45)
             if self._tray_icon is not None:
                 self._tray_icon.RemoveIcon()
                 self._tray_icon.Destroy()

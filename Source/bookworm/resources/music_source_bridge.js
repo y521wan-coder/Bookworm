@@ -7,7 +7,7 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', async () => {
   try {
-    const { script, song } = JSON.parse(input);
+    const { script, song, lossless = false } = JSON.parse(input);
     let handler;
     let declared;
     const EVENT_NAMES = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' };
@@ -55,7 +55,8 @@ process.stdin.on('end', async () => {
     const platform = declared.sources?.wy ? 'wy' : null;
     if (!platform) throw new Error('此音源不支持当前网易云歌曲目录，请切换音源');
     const source = declared.sources[platform];
-    const quality = source.qualitys?.includes('320k') ? '320k' : (source.qualitys?.[0] || '128k');
+    if (lossless && !source.qualitys?.includes('flac')) throw new Error('此音源不支持无损 FLAC');
+    const quality = lossless ? 'flac' : (source.qualitys?.includes('320k') ? '320k' : (source.qualitys?.[0] || '128k'));
     const musicInfo = { name: song.name, singer: song.singer, id: song.song_id,
       songmid: song.song_id, albumName: song.album, interval: '', source: platform };
     const result = await Promise.race([

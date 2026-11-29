@@ -20,7 +20,7 @@ from bookworm.gui.browseable_message import browseable_message
 from bookworm.gui.components import AsyncSnakDialog, TocTreeManager
 from bookworm.gui.contentview_ctrl import ContentViewCtrl
 from bookworm.logger import logger
-from bookworm.paths import app_path, fonts_path
+from bookworm.paths import app_path, fonts_path, resources_path
 from bookworm.reader import (
     DecryptionRequired,
     EBookReader,
@@ -313,6 +313,8 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self.set_status(self._no_open_book_status)
         StateProvider.__init__(self)
         MenubarProvider.__init__(self)
+        from bookworm.recorder_hotkeys import RecorderHotkeys
+        self._recorder_hotkeys = RecorderHotkeys(self)
 
     def show_home(self):
         self.readerPanel.Hide()
@@ -339,12 +341,27 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             self.fileMenu.onSearchDownloadBooks,
             lambda _: wechat_reader.open_wechat_reader(self),
             lambda _: download_converter.open_download_converter(self),
+            self._open_recorder,
             self.fileMenu.onPreferences,
             lambda _: self.request_exit(),
         )
         index = self.homeList.GetSelection()
         if 0 <= index < len(actions):
             actions[index](event)
+
+    def _open_recorder(self, _event):
+        try:
+            from bookworm.recorder_gui import open_recorder
+            open_recorder(self)
+        except Exception as exc:
+            log.exception("Failed to open recorder")
+            wx.MessageBox(str(exc), "无法打开录音机", wx.OK | wx.ICON_ERROR, self)
+
+    def _on_home_key_down(self, event):
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
+            self.on_home_action(event)
+        else:
+            event.Skip()
 
     def _on_home_key(self, event):
         if event.GetKeyCode() == wx.WXK_ALT and not (event.ControlDown() or event.ShiftDown()):
@@ -370,8 +387,29 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         item = menu.Append(wx.ID_ANY, "检查更新")
         item.Enable(self.fileMenu.IsEnabled(self.fileMenu.check_updates_id))
         menu.Bind(wx.EVT_MENU, self.fileMenu.onCheckUpdates, item)
+        guide = menu.Append(wx.ID_ANY, "软件使用说明")
+        menu.Bind(wx.EVT_MENU, self._show_user_guide, guide)
         self.homeList.PopupMenu(menu)
         menu.Destroy()
+
+    def _show_user_guide(self, _event):
+        guide = resources_path("feichuan_guide.txt").read_text(encoding="utf-8-sig")
+        dialog = wx.Dialog(self, title="飞船阅读使用说明", size=wx.Size(760, 600),
+                           style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        try:
+            layout = wx.BoxSizer(wx.VERTICAL)
+            content = wx.TextCtrl(dialog, value=guide,
+                                  style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
+            content.SetName("飞船阅读使用说明正文")
+            layout.Add(content, 1, wx.EXPAND | wx.ALL, 10)
+            close = wx.Button(dialog, wx.ID_CLOSE, "关闭")
+            layout.Add(close, 0, wx.ALIGN_RIGHT | wx.RIGHT | wx.BOTTOM, 10)
+            close.Bind(wx.EVT_BUTTON, lambda event: dialog.EndModal(wx.ID_CLOSE))
+            dialog.SetSizer(layout)
+            content.SetFocus()
+            dialog.ShowModal()
+        finally:
+            dialog.Destroy()
 
     def on_key_press_local(self, event: wx.KeyEvent):
         """Handles local (in-focus) key presses via EVT_CHAR_HOOK."""
@@ -421,14 +459,16 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         reader_panel = wx.Panel(panel)
         self.readerPanel = reader_panel
         self.homeList = wx.ListBox(panel, choices=(
-            "打开...  Ctrl+O", "打开章节文件夹...", "争渡论坛", "有声音乐",
+            "打开本地电子书", "打开分张电子书文件夹", "争渡论坛", "有声音乐",
             "搜索并下载电子书...", "飞船消息朗读助手", "飞船下载工具",
+            "录音机",
             "首选项...  Ctrl+Shift+P", "退出",
         ))
         self.homeList.SetName("飞船阅读首页")
         self._home_alt_pressed = False
         self.homeList.Bind(wx.EVT_LISTBOX_DCLICK, self.on_home_action)
         self.homeList.Bind(wx.EVT_CHAR_HOOK, self._on_home_key)
+        self.homeList.Bind(wx.EVT_KEY_DOWN, self._on_home_key_down)
         self.homeList.Bind(wx.EVT_KEY_UP, self._on_home_key_up)
 
         # Create the book reader controls
@@ -832,9 +872,13 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         if position < 0:
             return False
         line_start, line_stop = self.get_containing_line(position)
-        for start, stop in self.reader.iter_semantic_ranges_for_elements_of_type(
-            SemanticElementType.FIGURE
-        ):
+        page_key = (id(self.reader.document), self.reader.current_page)
+        if getattr(self, "_image_ranges_page_key", None) != page_key:
+            self._image_ranges = tuple(self.reader.iter_semantic_ranges_for_elements_of_type(
+                SemanticElementType.FIGURE
+            ))
+            self._image_ranges_page_key = page_key
+        for start, stop in self._image_ranges:
             if start < line_stop and stop > line_start:
                 return True
         return False

@@ -20,10 +20,25 @@ config_spec = StringIO(
     set_file_assoc = integer(default=0)
 [zdsr_forum]
     post_view_mode = option("classic", "list", default="classic")
+    show_floor_labels = boolean(default=True)
     escape_closes = boolean(default=True)
     recent_pages_json = string(default="[]")
     favorites_json = string(default="[]")
     search_history_json = string(default="[]")
+[recorder]
+    mode = option("mic", "system", "tab", default="mic")
+    device_id = string(default="")
+    duration_minutes = integer(default=120, min=1, max=1440)
+    folder = string(default="")
+[recorder_hotkeys]
+    start_mods = integer(default=0)
+    start_key = string(default="")
+    pause_mods = integer(default=0)
+    pause_key = string(default="")
+    resume_mods = integer(default=0)
+    resume_key = string(default="")
+    stop_mods = integer(default=0)
+    stop_key = string(default="")
 [appearance]
     apply_text_styles = boolean(default=True)
     start_maximized = boolean(default=False)

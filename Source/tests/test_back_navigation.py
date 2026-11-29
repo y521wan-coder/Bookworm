@@ -38,6 +38,20 @@ def test_search_results_back_to_search_then_main(monkeypatch):
     close.assert_called_once()
 
 
+def test_empty_book_search_editor_backspace_stays_in_editor(monkeypatch):
+    keyword, close = Mock(), Mock()
+    keyword.GetValue.return_value = ""
+    browser = SimpleNamespace(
+        keyword=keyword, _announce_progress_for_key=Mock(return_value=False),
+        _on_close=close, cancel_button=SimpleNamespace(IsEnabled=lambda: False),
+    )
+    monkeypatch.setattr(wx.Window, "FindFocus", lambda: keyword)
+    event = back_event()
+    BookSearchDialog._on_char_hook(browser, event)
+    event.Skip.assert_called_once()
+    close.assert_not_called()
+
+
 def test_music_root_back_closes_but_child_back_restores_root():
     dialog = SimpleNamespace(
         _history=[([], [], None, "", -1)],
