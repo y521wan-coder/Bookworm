@@ -1,13 +1,10 @@
 # coding: utf-8
 
-from bookworm.paths import app_path
+from bookworm.feedback_sounds import READING_CUES, cue_path
 from bookworm.runtime import SoundFile
-
-_sounds_cache = {}
 
 
 def __getattr__(sound):
-    if sound not in _sounds_cache:
-        soundfile = app_path("resources", "soundfiles", f"{sound}.wav")
-        _sounds_cache[sound] = SoundFile(str(soundfile))
-    return _sounds_cache[sound]
+    if sound not in READING_CUES:
+        raise AttributeError(sound)
+    return SoundFile(str(cue_path(sound)))

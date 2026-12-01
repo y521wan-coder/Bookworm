@@ -229,6 +229,7 @@ class AiSearchDialog(wx.Dialog):
             wx.CallAfter(self._finish, result, error, timed_out)
 
         threading.Thread(target=worker, daemon=True).start()
+        feedback_sounds.play_cue("ai_sent")
 
     def _finish(self, result, error, timed_out=False):
         try:

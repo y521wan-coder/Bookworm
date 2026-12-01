@@ -7,9 +7,9 @@ from bookworm.service.handler import BUILTIN_SERVICES
 
 
 def test_local_product_name_is_used_in_user_visible_text():
-    assert app.display_name == "飞船阅读"
-    assert app.brand_text("About Bookworm") == "About 飞船阅读"
-    assert builtins._("About Bookworm") == "About 飞船阅读"
+    assert app.display_name == "飞船工具箱"
+    assert app.brand_text("About Bookworm") == "About 飞船工具箱"
+    assert builtins._("About Bookworm") == "About 飞船工具箱"
 
 
 def test_application_update_component_is_not_registered_or_configurable():

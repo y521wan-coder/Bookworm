@@ -63,11 +63,12 @@ def test_download_requires_matching_sha256(tmp_path):
     session = Session(Response(content=data, url=url))
     update = update_client.AvailableUpdate("2026.2.9", url, hashlib.sha256(data).hexdigest())
     target = update_client.download_verified_installer(update, session, tmp_path)
+    assert target.name == "飞船工具箱-Setup-2026.2.9.exe"
     assert target.read_bytes() == data
     assert session.calls[0][0] == url
 
     bad = update_client.AvailableUpdate("2026.2.10", url, "0" * 64)
     with pytest.raises(update_client.UpdateError, match="SHA-256"):
         update_client.download_verified_installer(bad, session, tmp_path)
-    assert not (tmp_path / "飞船阅读-Setup-2026.2.10.exe").exists()
+    assert not (tmp_path / "飞船工具箱-Setup-2026.2.10.exe").exists()
     assert not list(tmp_path.glob("*.part"))

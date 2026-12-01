@@ -93,7 +93,7 @@ def save_key(profile_id, key):
         "UserName": "API key",
         "CredentialBlob": key,
         "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE,
-        "Comment": "飞船阅读 AI 大模型搜索",
+        "Comment": "飞船工具箱 AI 大模型搜索",
     }, 0)
 
 

@@ -18,7 +18,7 @@ class RecorderWindow(wx.Frame):
     CUE_SETTLE_SECONDS = 0.3
 
     def __init__(self, parent):
-        super().__init__(parent, title="飞船阅读录音机", size=(650, 530))
+        super().__init__(parent, title="飞船工具箱录音机", size=(650, 530))
         self.session = None
         self.devices = []
         self.settings = config.conf["recorder"]
@@ -144,7 +144,7 @@ class RecorderWindow(wx.Frame):
         index = self.device.GetSelection()
         if mode != "tab" and index == wx.NOT_FOUND:
             play_cue("task_failure")
-            wx.MessageBox("没有选中可用的录音设备。", "飞船阅读录音机", wx.OK | wx.ICON_ERROR, self)
+            wx.MessageBox("没有选中可用的录音设备。", "飞船工具箱录音机", wx.OK | wx.ICON_ERROR, self)
             return
         try:
             self._save_settings(None)

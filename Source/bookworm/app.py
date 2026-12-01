@@ -5,12 +5,12 @@ import struct
 import sys
 
 name = "bookworm"
-display_name = "飞船阅读"
+display_name = "飞船工具箱"
 description = "The Universally accessible document reader"
 author = "Blind Pandas"
 author_email = "info@blindpandas.com"
-version = "2026.2.11"
-version_ex = "2026.2.11.0"
+version = "2026.2.12"
+version_ex = "2026.2.12.0"
 url = "https://github.com/blindpandas/bookworm"
 website = "https://github.com/blindpandas/bookworm"
 copyright = f"Copyright (c) 2026 {author} and {display_name} contributors."

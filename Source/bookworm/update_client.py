@@ -1,4 +1,4 @@
-"""Manual, verified installer updates for 飞船阅读."""
+"""Manual, verified installer updates for 飞船工具箱."""
 
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ def download_verified_installer(update, session=None, destination=None):
     session = session or requests.Session()
     folder = Path(destination or Path(os.environ["LOCALAPPDATA"]) / "Bookworm" / "updates")
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"飞船阅读-Setup-{update.version}.exe"
+    target = folder / f"{app.display_name}-Setup-{update.version}.exe"
     fd, temporary = tempfile.mkstemp(prefix="download-", suffix=".part", dir=folder)
     digest = hashlib.sha256()
     try:

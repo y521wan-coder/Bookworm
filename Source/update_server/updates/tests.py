@@ -18,11 +18,11 @@ class ReleaseTests(TestCase):
         self.settings.disable()
         self.temp.cleanup()
 
-    def create_release(self, version, content):
+    def create_release(self, version, content, product_name="飞船工具箱"):
         return Release.objects.create(
             product_key="feichuan-reader", platform="windows", channel="stable",
             version=version, published=True,
-            installer=SimpleUploadedFile(f"飞船阅读-Setup-{version}.exe", content),
+            installer=SimpleUploadedFile(f"{product_name}-Setup-{version}.exe", content),
         )
 
     def test_check_download_hash_and_replacement(self):
@@ -41,3 +41,7 @@ class ReleaseTests(TestCase):
         self.assertEqual(b"".join(download.streaming_content), b"new installer")
         current = self.client.get("/api/v1/updates/check", {**params, "current_version": "2026.2.8"}).json()
         self.assertFalse(current["update_available"])
+
+    def test_previous_product_name_remains_accepted(self):
+        release = self.create_release("2026.2.8", b"old brand", "飞船阅读")
+        self.assertEqual(release.version, "2026.2.8")

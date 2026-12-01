@@ -149,7 +149,7 @@ def validate_hotkey(action, combo, current, *, reserved=None):
     if key not in KEY_CHOICES[1:]:
         raise ValueError("请选择一个有效的主键。")
     if (mods, key_code(key)) in (reserved_shortcuts() if reserved is None else reserved):
-        raise ValueError("这组快捷键已用于飞船阅读的其他功能，请换一组。")
+        raise ValueError("这组快捷键已用于飞船工具箱的其他功能，请换一组。")
     if any(other != action and value == combo for other, value in current.items()):
         raise ValueError("这组快捷键已用于另一个操作，请换一组。")
 

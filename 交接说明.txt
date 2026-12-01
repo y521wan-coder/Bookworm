@@ -1,20 +1,21 @@
-﻿飞船阅读 2026.2.11 开发交接说明
-更新：2026-12-01，Asia/Shanghai。本文已整体覆盖旧交接；历史细节见同目录“开发日志.txt”。
+﻿飞船工具箱 2026.2.12 开发交接说明
+更新：2026-12-02，Asia/Shanghai。本文已整体覆盖旧交接；历史细节见同目录“开发日志.txt”。
 
 一、接手与范围
-项目根目录 D:\Bookworm_Development_Project，源码在 Source。先读本文件和开发日志，再执行 git status；不要清理、覆盖未提交修改或用户数据。对外名称“飞船阅读”，内部标识 bookworm / Bookworm.exe，须兼容旧配置、最近阅读、阅读位置和文件关联。日志与本文件均为 UTF-8 with BOM。
-用户当前流程：问题先修源码并做定向验证，用户从桌面“飞船阅读（源码测试版）”试用；用户确认没问题后，再按明确要求制作 D 盘安装包。不要自行改固定绿色版、服务器、安装版、版本号或推送仓库；本轮用户单独授权了版本号、安装包和开源仓库更新，明确取消服务器更新。新增入口、步骤或快捷键时同步维护 Source\bookworm\resources\feichuan_guide.txt。
+项目根目录 D:\Bookworm_Development_Project，源码在 Source。先读本文件和开发日志，再执行 git status；不要清理、覆盖未提交修改或用户数据。对外名称“飞船工具箱”，内部标识 bookworm / Bookworm.exe，须兼容旧配置、最近阅读、阅读位置和文件关联。日志与本文件均为 UTF-8 with BOM。
+用户当前流程：问题先修源码并做定向验证，用户从桌面“飞船工具箱（源码测试版）”试用；用户确认没问题后，再按明确要求制作 D 盘安装包。不要自行改固定绿色版、安装版、版本号、服务器或推送仓库；每次发布授权只适用于当次交付。12 月 2 日用户已明确授权本轮的版本号、D 盘安装包、服务器、开源仓库和交接说明更新，该授权不延续到下次交付。新增入口、步骤或快捷键时同步维护 Source\bookworm\resources\feichuan_guide.txt。
 
 二、当前交付
-当前源码及本轮安装包版本 2026.2.11。安装包：D:\飞船阅读-Setup-2026.2.11.exe，413346645 字节，SHA-256 11A418D456A97A7341183DDE963A06B114C5263D842E685F107B69963D0AAAF0，文件版本 2026.2.11。由独立暂存目录 Build_Tools\installer_2026_2_11\dist\Bookworm 构建；其中 Bookworm.exe 25448151 字节，SHA-256 7282811EF5416CD05970983B8D81C25BE05F9C7ABE458DAC77E8E5DB126ACDE5。NSIS 构建成功，7-Zip t 检查 5066 个文件通过，安装包中提取的 EXE 哈希与暂存版一致。未在本机安装新版做安装后验收。
-本轮全量 Python 回归 405 passed、62 warnings；下载工具 .NET 测试 77 passed；微信助手和下载工具已重建发布，Python worker 协议握手通过。独立冻结包包含完整 _internal 与关键运行依赖，暂存目录没有 user-config。旧 VS14 复制路径警告仍会出现，但冻结包内 MSVCP140.dll、VCRUNTIME140.dll 实际存在。
-本轮发布源码包括电子书搜索回车后聚焦结果、首批最多 5 条并继续逐条显示、按书名或作者检索多本作品，且结果仍抽查首章/中间章/末章正文；录音开始、暂停、继续、停止并保存的初始全局键分别为 Ctrl+Alt+Win+F1/F2/F3/F4。初始值仅用于未保存配置，已有用户热键及“不使用”设置应保留。版本号已升至 2026.2.11。其他已累积并通过回归的源码更改一并纳入安装包。
-开源源码在 origin/main：git@github.com:y521wan-coder/Bookworm.git；查看 git log -1 确认本轮提交。安装包、私有数据和构建产物不进 Git。更新服务器未发布，仍是旧版 2026.2.10；不得把本轮安装包称为服务器最新版。
+当前源码、D 盘安装包和更新服务器均为 2026.2.12“飞船工具箱”。安装包：D:\飞船工具箱-Setup-2026.2.12.exe，413394166 字节，SHA-256 1D71EF2597493645EB849CF0777B8623BEC397CF4A3368294D22C4ECC0D0755D，文件版本 2026.2.12。由独立暂存目录 Build_Tools\installer_2026_2_12\dist\Bookworm 构建；其中 Bookworm.exe 25456132 字节，SHA-256 372D5E4AB15FC7CDAEDFC6B95B8F2A844E6A980B7FFE3098E6C3AC50ADC0CCAE，ProductName 飞船工具箱。NSIS 构建成功，7-Zip t 检查 5067 个条目通过，安装包中提取的 EXE 哈希与暂存版一致。未在本机安装新版做安装后验收。
+本轮全量 Python 回归 411 passed、62 warnings；下载工具 .NET 测试 77 passed；微信助手和下载工具已重建发布。首次独立冻结的动态加载路径不完整，已废弃该结果并重新冻结；最终冻结包明确包含 DeepSeek 窗口和音效管理窗口。完整运行时依赖 5061 个文件，暂存目录没有 user-config、下载日志或用户数据。旧 VS14 复制路径警告仍会出现，但冻结包内 MSVCP140.dll、VCRUNTIME140.dll 实际存在。
+本轮发布包括软件对外名称改为“飞船工具箱”，首页入口改为“微信消息朗读”“下载工具”“DeepSeek搜索”“设置”；使用说明加入开源地址；DeepSeek 搜索开始时播放一次发送成功音效；首页 Alt 菜单新增 37 项“音效文件导入修改”，支持逐项试听、导入及恢复默认。电子书搜索回车聚焦、按书名或作者检索、多作品正文抽查，以及录音全局热键等此前已通过的修改一并纳入。版本号已升至 2026.2.12。
+开源源码在 origin/main：git@github.com:y521wan-coder/Bookworm.git；查看 git log -1 确认本轮提交。安装包、私有数据和构建产物不进 Git。更新服务器已发布 2026.2.12：2026.2.11 查询返回新版，2026.2.12 查询无更新；正式下载完整 413394166 字节，SHA-256 与本地安装包一致。
 
 三、测试入口和现有绿色版
-桌面“飞船阅读（源码测试版）.lnk”指向 Source\.venv\Scripts\pythonw.exe，参数 Source\run_source_test.pyw，工作目录 Source。直接运行当前源码，配置与数据在 Source\.appdata；启动日志在 .appdata\logs\source_startup.log。改源码后退出并重新打开该快捷方式即可试用。用户已确认该入口能打开并已试过电子书搜索。
+桌面“飞船工具箱（源码测试版）.lnk”指向 Source\.venv\Scripts\pythonw.exe，参数 Source\run_source_test.pyw，工作目录 Source。直接运行当前源码，配置与数据在 Source\.appdata；启动日志在 .appdata\logs\source_startup.log。改源码后退出并重新打开该快捷方式即可试用。用户已确认该入口能打开并已试过电子书搜索。
+首页 Alt 菜单的“音效文件导入修改”支持逐项试听、替换及恢复默认。个人音效位于当前数据目录的 custom_sounds，源码测试版使用 Source\.appdata\custom_sounds；须随用户数据保留。
 固定绿色版仍在 Source\scripts\builder\dist\x64\Bookworm，版本 2026.2.10；Bookworm.exe SHA-256 2CB7394B5912829A48B9EFB5A2DFF256E5E9459BABE636C56F2235E36425668E。本轮未替换。其 _internal\user-config 与 Source\.appdata 分开；两个版本的全局热键可能冲突，试用时先退出另一版本。绿色版必须保留 EXE 与整个 _internal，若日后明确要求更新，先备份并逐文件哈希恢复运行时用户数据。
 
 四、维护约束
-飞船阅读启动时不自动开微信助手或下载工具；前者按需监听、后者任务不随主程序退出。录音保留麦克风、系统回环、Chrome 标签页三种模式，暂停不计时，停止后保存 MP3 和反馈音。Alt+F4 只隐藏，真正退出才释放热键及结束自启的微信助手。阅读、朗读、书源、音乐、论坛和 AI 既有兼容行为见源码测试及使用说明；AI 密钥和论坛密码只存 Windows 凭据管理器，绝不写入仓库、日志或包。
-不得提交 Build_Tools、private、Config、Logs、Original_Source、Test_Data、Voice_Library、.venv、build/dist、.appdata、user-config、用户书籍/录音、下载媒体、配置、Cookie、密钥或 SSH 私钥。构建与发布前先看 git status，逐项指定暂存，绝不 git add -A。常用回归命令：在 Source 执行 .\.venv\Scripts\python.exe -m pytest tests -q。若以后发布安装包，先全量回归、独立冻结目录和依赖核对，再检查 NSIS 包及提取的 EXE 哈希；服务器只在用户重新明确授权时更新。
+飞船工具箱启动时不自动开微信助手或下载工具；前者按需监听、后者任务不随主程序退出。录音保留麦克风、系统回环、Chrome 标签页三种模式，暂停不计时，停止后保存 MP3 和反馈音。Alt+F4 只隐藏，真正退出才释放热键及结束自启的微信助手。阅读、朗读、书源、音乐、论坛和 AI 既有兼容行为见源码测试及使用说明；AI 密钥和论坛密码只存 Windows 凭据管理器，绝不写入仓库、日志或包。
+不得提交 Build_Tools、private、Config、Logs、Original_Source、Test_Data、Voice_Library、.venv、build/dist、.appdata、user-config、用户书籍/录音、下载媒体、配置、Cookie、密钥或 SSH 私钥。构建与发布前先看 git status，逐项指定暂存，绝不 git add -A。常用回归命令：在 Source 执行 .\.venv\Scripts\python.exe -m pytest tests -q。若以后发布安装包，先全量回归、独立冻结目录和依赖核对，再检查 NSIS 包及提取的 EXE 哈希；服务器只在用户重新明确授权时更新。当前服务端已兼容“飞船工具箱-Setup-版本号.exe”和旧品牌文件名；下载工具发布目录的 logs 会在构建脚本末尾删除，不得进入安装包。

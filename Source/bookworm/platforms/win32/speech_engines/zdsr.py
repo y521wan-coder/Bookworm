@@ -21,7 +21,7 @@ from bookworm.speechdriver.enumerations import EngineEvent, SynthState
 log = logger.getChild(__name__)
 
 ZDSR_DISPLAY_NAME = "争渡读屏"
-ZDSR_CHANNEL_NAME = "飞船阅读"
+ZDSR_CHANNEL_NAME = "飞船工具箱"
 ZDSR_STATE_SPEAKING = 3
 ZDSR_STATE_IDLE = 4
 ZDSR_NOT_READY = 9

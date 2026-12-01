@@ -28,8 +28,12 @@ class Release(models.Model):
         ordering = ["-created_at"]
 
     def clean(self):
-        if Path(self.installer.name).name != f"飞船阅读-Setup-{self.version}.exe":
-            raise ValidationError("安装包文件名必须为飞船阅读-Setup-版本号.exe。")
+        valid_names = {
+            f"飞船阅读-Setup-{self.version}.exe",
+            f"飞船工具箱-Setup-{self.version}.exe",
+        }
+        if Path(self.installer.name).name not in valid_names:
+            raise ValidationError("安装包文件名必须为飞船工具箱-Setup-版本号.exe。")
 
     def save(self, *args, **kwargs):
         self.full_clean(exclude=["sha256"])

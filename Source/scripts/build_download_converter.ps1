@@ -27,6 +27,10 @@ try {
     foreach ($name in @('隐私说明.txt', '快捷键.txt', '测试候选版说明.txt')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot "docs\release\$name") -Destination $publish -Force
     }
+    $publishLogs = Join-Path $publish 'logs'
+    if (Test-Path -LiteralPath $publishLogs) {
+        Remove-Item -LiteralPath $publishLogs -Recurse -Force
+    }
     foreach ($required in @('飞船下载转换工具.exe', 'feichuan-worker.exe', 'tools\ffmpeg.exe', 'tools\ffprobe.exe', 'tools\yt-dlp.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $publish $required))) { throw "Missing downloader payload: $required" }
     }

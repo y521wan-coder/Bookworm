@@ -189,6 +189,31 @@ def test_menu_balance_format():
     assert ai_search.format_balance_text(details) == "当前余额：人民币 5.03。账户状态：可用。"
 
 
+@pytest.mark.parametrize(("question", "key", "expected"), [
+    ("问题", "test-key", ["start", "ai_sent"]),
+    ("  ", "test-key", []),
+    ("问题", "", []),
+])
+def test_search_plays_send_cue_once_when_started(monkeypatch, question, key, expected):
+    from unittest.mock import Mock
+    from bookworm import ai_search_gui
+
+    events = []
+    thread = Mock()
+    thread.start.side_effect = lambda: events.append("start")
+    monkeypatch.setattr(ai_search_gui.threading, "Thread", Mock(return_value=thread))
+    monkeypatch.setattr(ai_search, "load_deepseek_profile", lambda: {"id": "test"})
+    monkeypatch.setattr(ai_search, "load_key", lambda _: key)
+    monkeypatch.setattr(ai_search_gui.feedback_sounds, "play_cue", events.append)
+    monkeypatch.setattr(ai_search_gui.wx, "MessageBox", Mock())
+    dialog = Mock(busy=False)
+    dialog.question.GetValue.return_value = question
+
+    ai_search_gui.AiSearchDialog._search(dialog, None)
+    ai_search_gui.AiSearchDialog._search(dialog, None)
+    assert events == expected
+
+
 def test_ai_result_and_timeout_use_distinct_cues(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock

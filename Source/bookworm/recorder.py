@@ -321,8 +321,8 @@ class RecorderSession:
             self._finish(exc)
 
 
-BROWSER_PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>飞船阅读：标签页内录</title>
-<h1>飞船阅读：标签页内录</h1><p>按“选择标签页并开始”，选择正在播放节目的标签页，勾选分享标签页音频。录音期间保持此页面打开。</p>
+BROWSER_PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>飞船工具箱：标签页内录</title>
+<h1>飞船工具箱：标签页内录</h1><p>按“选择标签页并开始”，选择正在播放节目的标签页，勾选分享标签页音频。录音期间保持此页面打开。</p>
 <button id="start">选择标签页并开始</button> <button id="stop" disabled>停止并保存</button>
 <p id="status" role="status" aria-live="polite">等待选择标签页</p>
 <script>

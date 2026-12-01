@@ -88,6 +88,7 @@ HIDDEN_IMPORTS = [
     "win32cred",
     "win32timezone",
     "bookworm.ai_search_gui",
+    "bookworm.feedback_sounds_gui",
     "vlc",
     "soundcard",
 ]

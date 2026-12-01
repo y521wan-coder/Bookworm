@@ -29,7 +29,7 @@ def open_wechat_reader(parent):
     executable = reader_executable()
     if not executable.is_file():
         wx.MessageBox(
-            "飞船消息朗读助手组件缺失。请使用完整的飞船阅读绿色版文件夹重新构建或解压。",
+            "飞船消息朗读助手组件缺失。请使用完整的飞船工具箱绿色版文件夹重新构建或解压。",
             WINDOW_TITLE,
             wx.OK | wx.ICON_ERROR,
             parent,

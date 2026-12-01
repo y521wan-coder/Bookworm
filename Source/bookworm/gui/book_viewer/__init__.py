@@ -55,8 +55,8 @@ from .state import StateProvider
 log = logger.getChild(__name__)
 
 HOME_ITEMS = (
-    "电子书", "争渡论坛", "有声音乐", "飞船消息朗读助手", "飞船下载工具",
-    "录音机", "AI 大模型搜索", "首选项...  Ctrl+Shift+P", "退出",
+    "电子书", "争渡论坛", "有声音乐", "微信消息朗读", "下载工具",
+    "录音机", "DeepSeek搜索", "设置", "退出",
 )
 EBOOK_ITEMS = ("打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...")
 
@@ -333,7 +333,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
     def _show_home_items(self):
         self._home_section = "home"
         self.homeList.Set(HOME_ITEMS)
-        self.homeList.SetName("飞船阅读首页")
+        self.homeList.SetName(f"{app.display_name}首页")
         self.homeList.SetSelection(0)
         self.homeList.SetFocus()
 
@@ -389,7 +389,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             open_ai_search(self)
         except Exception as exc:
             log.exception("Failed to open AI search")
-            wx.MessageBox(str(exc), "无法打开 AI 大模型搜索", wx.OK | wx.ICON_ERROR, self)
+            wx.MessageBox(str(exc), "无法打开DeepSeek搜索", wx.OK | wx.ICON_ERROR, self)
 
     def _on_home_key_down(self, event):
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
@@ -427,18 +427,27 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         menu.Bind(wx.EVT_MENU, self.fileMenu.onCheckUpdates, item)
         guide = menu.Append(wx.ID_ANY, "软件使用说明")
         menu.Bind(wx.EVT_MENU, self._show_user_guide, guide)
+        sounds_item = menu.Append(wx.ID_ANY, "音效文件导入修改")
+        menu.Bind(wx.EVT_MENU, self._show_sound_effects, sounds_item)
         self.homeList.PopupMenu(menu)
         menu.Destroy()
 
+    def _show_sound_effects(self, _event):
+        from bookworm.feedback_sounds_gui import SoundEffectsDialog
+
+        with SoundEffectsDialog(self) as dialog:
+            dialog.ShowModal()
+        self.homeList.SetFocus()
+
     def _show_user_guide(self, _event):
         guide = resources_path("feichuan_guide.txt").read_text(encoding="utf-8-sig")
-        dialog = wx.Dialog(self, title="飞船阅读使用说明", size=wx.Size(760, 600),
+        dialog = wx.Dialog(self, title=f"{app.display_name}使用说明", size=wx.Size(760, 600),
                            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         try:
             layout = wx.BoxSizer(wx.VERTICAL)
             content = wx.TextCtrl(dialog, value=guide,
                                   style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
-            content.SetName("飞船阅读使用说明正文")
+            content.SetName(f"{app.display_name}使用说明正文")
             layout.Add(content, 1, wx.EXPAND | wx.ALL, 10)
             close = wx.Button(dialog, wx.ID_CLOSE, "关闭")
             layout.Add(close, 0, wx.ALIGN_RIGHT | wx.RIGHT | wx.BOTTOM, 10)
@@ -497,7 +506,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         reader_panel = wx.Panel(panel)
         self.readerPanel = reader_panel
         self.homeList = wx.ListBox(panel, choices=HOME_ITEMS)
-        self.homeList.SetName("飞船阅读首页")
+        self.homeList.SetName(f"{app.display_name}首页")
         self._home_section = "home"
         self._home_alt_pressed = False
         self.homeList.Bind(wx.EVT_LISTBOX_DCLICK, self.on_home_action)

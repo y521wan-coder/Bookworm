@@ -32,7 +32,7 @@ if __name__ == "__main__":
                     import wx
 
                     wx.SafeShowMessage(
-                        "飞船阅读源码测试版启动失败",
+                        "飞船工具箱源码测试版启动失败",
                         f"错误详情已保存到：\n{startup_log}",
                     )
                 except Exception:

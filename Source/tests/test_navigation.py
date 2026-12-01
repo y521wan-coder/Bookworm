@@ -24,8 +24,10 @@ class StructuralNavigationHarness:
 
 
 def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
-    assert HOME_ITEMS[0] == "电子书"
-    assert len(HOME_ITEMS) == 9
+    assert HOME_ITEMS == (
+        "电子书", "争渡论坛", "有声音乐", "微信消息朗读", "下载工具",
+        "录音机", "DeepSeek搜索", "设置", "退出",
+    )
     assert EBOOK_ITEMS == (
         "打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...",
     )
@@ -67,7 +69,7 @@ def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
     BookViewerWindow._on_home_key_down(viewer, event)
     assert viewer._home_section == "home"
     assert tuple(items) == HOME_ITEMS
-    assert name[-1] == "飞船阅读首页"
+    assert name[-1] == "飞船工具箱首页"
     assert selected[0] == 0
 
     open_wechat = Mock()

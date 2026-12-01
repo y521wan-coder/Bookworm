@@ -51,16 +51,16 @@ class BookwormTrayIcon(wx.adv.TaskBarIcon):
         super().__init__()
         self.window = window
         self.open_id = wx.NewIdRef()
-        self.SetIcon(window.GetIcon(), "飞船阅读，正在后台运行")
+        self.SetIcon(window.GetIcon(), f"{app.display_name}，正在后台运行")
         self.Bind(wx.adv.EVT_TASKBAR_LEFT_DCLICK, lambda event: window.restore_from_tray())
         self.Bind(wx.EVT_MENU, lambda event: window.restore_from_tray(), id=self.open_id)
         self.Bind(wx.EVT_MENU, lambda event: window.request_exit(), id=wx.ID_EXIT)
 
     def CreatePopupMenu(self):
         menu = wx.Menu()
-        menu.Append(self.open_id, "打开飞船阅读主窗口")
+        menu.Append(self.open_id, f"打开{app.display_name}主窗口")
         menu.AppendSeparator()
-        menu.Append(wx.ID_EXIT, "退出飞船阅读")
+        menu.Append(wx.ID_EXIT, f"退出{app.display_name}")
         return menu
 
 from . import recents_manager
@@ -116,7 +116,7 @@ class FileMenu(BaseMenu):
         # File menu
         # Translators: the label of an item in the application menubar
         self.check_updates_id = wx.NewIdRef()
-        self.Append(self.check_updates_id, "检查更新", "检查飞船阅读是否有新版本")
+        self.Append(self.check_updates_id, "检查更新", f"检查{app.display_name}是否有新版本")
         # Translators: the label of an item in the application menubar
         self.collectionMenu.Append(wx.ID_NEW, _("New Window...\tCtrl-N"))
         self.collectionMenu.AppendSeparator()

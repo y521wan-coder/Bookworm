@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Media;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace AccessibleVideoToText.App;
@@ -48,6 +49,21 @@ public sealed class TaskCompletionNotifier(Action play, Action? playFailure = nu
     }
 }
 
+internal static class ToolboxSound
+{
+    private const uint SoundFilename = 0x20000, SoundAsync = 1, SoundNoDefault = 2;
+
+    // Reopen the override for each task, so import and restore take effect immediately.
+    public static bool TryPlay(string variable)
+    {
+        var path = Environment.GetEnvironmentVariable(variable);
+        return File.Exists(path) && PlaySound(path!, IntPtr.Zero, SoundFilename | SoundAsync | SoundNoDefault);
+    }
+
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PlaySound(string path, IntPtr module, uint flags);
+}
+
 internal static class CompletionSound
 {
     private static readonly Lazy<SoundPlayer> fallback = new(() =>
@@ -92,7 +108,7 @@ internal static class CompletionSound
 
     public static void Play()
     {
-        try { player.Value.Play(); }
+        try { if (!ToolboxSound.TryPlay("BOOKWORM_DOWNLOAD_COMPLETE_WAV")) player.Value.Play(); }
         catch (Exception)
         {
             Trace.TraceWarning("Custom completion WAV cannot play; using the built-in chime.");
@@ -152,7 +168,7 @@ internal static class FailureSound
 
     public static void Play()
     {
-        try { player.Value.Play(); }
+        try { if (!ToolboxSound.TryPlay("BOOKWORM_DOWNLOAD_FAILURE_WAV")) player.Value.Play(); }
         catch (Exception)
         {
             try { SystemSounds.Hand.Play(); }

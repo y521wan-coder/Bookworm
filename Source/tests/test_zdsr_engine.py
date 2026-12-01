@@ -161,7 +161,7 @@ def test_zdsr_pause_stops_audio_and_resume_replays_current_text(engine):
 def test_zdsr_exposes_current_configured_voice(engine):
     instance, _api = engine
 
-    assert zdsr.ZDSR_CHANNEL_NAME == "飞船阅读"
+    assert zdsr.ZDSR_CHANNEL_NAME == "飞船工具箱"
     voice = instance.get_voices()[0]
     instance.voice = voice
 

@@ -249,7 +249,7 @@ def save_credentials(username, password):
                 "UserName": username,
                 "CredentialBlob": password,
                 "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE,
-                "Comment": "飞船阅读争渡论坛自动登录",
+                "Comment": "飞船工具箱争渡论坛自动登录",
             },
             0,
         )
@@ -445,7 +445,7 @@ class ZdsrForumClient:
             raise ForumLoginError("请先登录争渡论坛。")
         safe_url = self._same_origin_url(url, FORUM_URL)
         if safe_url is None:
-            raise ForumError("为保护账号安全，只能在飞船阅读内打开争渡论坛页面。")
+            raise ForumError("为保护账号安全，只能在飞船工具箱内打开争渡论坛页面。")
         try:
             response = self.session.get(safe_url, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
