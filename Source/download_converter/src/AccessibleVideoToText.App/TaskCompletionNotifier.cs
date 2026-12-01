@@ -5,15 +5,24 @@ using System.Text;
 namespace AccessibleVideoToText.App;
 
 // Scopes stay on the UI thread. Nested download/conversion stages form one task.
-public sealed class TaskCompletionNotifier(Action play)
+public sealed class TaskCompletionNotifier(Action play, Action? playFailure = null)
 {
     private readonly Action playSound = play;
+    private readonly Action? playFailureSound = playFailure;
     private int depth;
+    private bool failed;
 
     public IDisposable Begin()
     {
         depth++;
         return new Scope(this);
+    }
+
+    public bool TryMarkFailure()
+    {
+        if (depth == 0) return false;
+        failed = true;
+        return true;
     }
 
     private sealed class Scope(TaskCompletionNotifier owner) : IDisposable
@@ -27,13 +36,14 @@ public sealed class TaskCompletionNotifier(Action play)
             if (--owner.depth != 0) return;
             try
             {
-                owner.playSound();
+                (owner.failed ? owner.playFailureSound ?? owner.playSound : owner.playSound)();
             }
             catch (Exception)
             {
                 // Audio must never change a task result or interrupt UI cleanup.
                 Trace.TraceWarning("Task completion sound could not be played.");
             }
+            finally { owner.failed = false; }
         }
     }
 }
@@ -124,5 +134,29 @@ internal static class CompletionSound
             }
         }
         return stream.ToArray();
+    }
+}
+
+internal static class FailureSound
+{
+    private static readonly Lazy<SoundPlayer> player = new(() =>
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "任务失败.wav"));
+        if (bytes.Length < 44 || !bytes.AsSpan(0, 4).SequenceEqual("RIFF"u8) ||
+            !bytes.AsSpan(8, 4).SequenceEqual("WAVE"u8))
+            throw new InvalidDataException("Invalid failure WAV header.");
+        var sound = new SoundPlayer(new MemoryStream(bytes, writable: false));
+        sound.Load();
+        return sound;
+    });
+
+    public static void Play()
+    {
+        try { player.Value.Play(); }
+        catch (Exception)
+        {
+            try { SystemSounds.Hand.Play(); }
+            catch (Exception) { /* Sound must never affect a task result. */ }
+        }
     }
 }

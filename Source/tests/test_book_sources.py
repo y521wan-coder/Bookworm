@@ -1,7 +1,7 @@
 import json
 import base64
 from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 import requests
@@ -13,6 +13,8 @@ from bookworm.book_sources.engine import (
     BookDownloadCancelled,
     Chapter,
     get_explore_categories,
+    has_readable_chapters,
+    filter_readable_results,
     RequestSpec,
     SearchResult,
     _expand_template,
@@ -126,12 +128,44 @@ def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monk
     listing.SetFocus.assert_called_once()
 
     menu = Mock()
-    item = Mock()
-    menu.Append.return_value = item
+    download_item = Mock()
+    split_item = Mock()
+    menu.Append.return_value = download_item
+    menu.AppendCheckItem.return_value = split_item
     monkeypatch.setattr("bookworm.book_sources.gui.wx.Menu", lambda: menu)
     search._on_download = Mock()
+    search._split_chapters = False
+    search._on_toggle_split_chapters = lambda event: BookSearchDialog._on_toggle_split_chapters(search, event)
     BookSearchDialog._on_result_context_menu(search, Mock())
-    menu.Bind.assert_called_once_with(wx.EVT_MENU, search._on_download, item)
+    split_item.Check.assert_called_once_with(False)
+    menu.Bind.assert_has_calls([
+        call(wx.EVT_MENU, search._on_toggle_split_chapters, split_item),
+        call(wx.EVT_MENU, search._on_download, download_item),
+    ])
+    checked = Mock()
+    checked.IsChecked.return_value = True
+    search._on_toggle_split_chapters(checked)
+    assert search._split_chapters is True
+    BookSearchDialog._on_result_context_menu(search, Mock())
+    split_item.Check.assert_called_with(True)
+
+
+def test_checked_chapter_menu_uses_folder_download(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from bookworm.book_sources import gui
+
+    result = SearchResult(name="测试书", book_url="https://example.test/book", source={})
+    listing = Mock()
+    listing.GetFirstSelected.return_value = 0
+    choose_folder = Mock(return_value=None)
+    search = SimpleNamespace(
+        results_list=listing, results=[result], _split_chapters=True,
+        _choose_chapter_folder=choose_folder,
+    )
+    monkeypatch.setattr(gui.config, "conf", {"history": {"book_download_folder": ""}})
+    monkeypatch.setattr(gui, "default_download_folder", lambda: tmp_path)
+    BookSearchDialog._on_download(search, None)
+    choose_folder.assert_called_once_with(result, tmp_path)
 
 
 def test_chapter_navigation_returns_to_same_selection(monkeypatch):
@@ -672,3 +706,231 @@ def test_automatic_search_uses_later_sources_and_deduplicates(monkeypatch, html_
     ]
     assert progress[-1][0] == 6
     assert {result.source_name for result in streamed} == {"源3", "源4"}
+
+
+def test_search_matches_title_or_all_returned_books_by_author(monkeypatch, html_source):
+    source = dict(html_source, bookSourceName="示例书源")
+
+    def fake_search(self, keyword, *, page=1):
+        return [
+            SearchResult(name="三国演义", author="罗贯中", book_url="https://example.test/1",
+                         source_name="示例书源", source=source),
+            SearchResult(name="平妖传", author="罗贯中", book_url="https://example.test/2",
+                         source_name="示例书源", source=source),
+            SearchResult(name="三国志", author="陈寿", book_url="https://example.test/3",
+                         source_name="示例书源", source=source),
+        ]
+
+    monkeypatch.setattr(BookSourceEngine, "search", fake_search)
+    assert [result.name for result in search_multiple_sources([source], "三国演义")] == ["三国演义"]
+    streamed = []
+    results = search_multiple_sources(
+        [source], "罗贯中", on_results=lambda batch: streamed.extend(batch)
+    )
+    assert {result.name for result in results} == {"三国演义", "平妖传"}
+    assert {result.name for result in streamed} == {"三国演义", "平妖传"}
+
+
+def test_selected_source_streams_author_match_after_book_info_enrichment(monkeypatch):
+    books = [
+        SearchResult(name="三国演义", book_url="https://example.test/1"),
+        SearchResult(name="三国志", book_url="https://example.test/2"),
+    ]
+
+    def fake_readable(result, **kwargs):
+        result.author = "罗贯中" if result.name == "三国演义" else "陈寿"
+        return True
+
+    monkeypatch.setattr("bookworm.book_sources.engine.has_readable_chapters", fake_readable)
+    streamed = []
+    matched = filter_readable_results(books, query="罗贯中", on_result=streamed.append)
+    assert [result.name for result in matched] == ["三国演义"]
+    assert streamed == matched
+
+
+def test_preferred_title_search_continues_to_fill_first_five(monkeypatch, html_source):
+    sources = [dict(html_source, bookSourceName="七猫", bookSourceUrl="https://www.qimao.com")]
+    sources += [dict(html_source, bookSourceName=f"书源{index}") for index in range(5)]
+
+    def fake_search(self, keyword, *, page=1):
+        return [SearchResult(
+            name=keyword, author="罗贯中", source_name=self.source["bookSourceName"],
+            book_url=f"https://example.test/{self.source['bookSourceName']}", source=self.source,
+        )]
+
+    monkeypatch.setattr(BookSourceEngine, "search", fake_search)
+    streamed = []
+    results = search_multiple_sources(
+        sources, "三国演义", minimum_results=5, minimum_exact_sources=5,
+        batch_size=5, on_results=lambda batch: streamed.extend(batch),
+    )
+    assert len(results) == len(streamed) == 6
+    assert results[0].source_name == streamed[0].source_name == "七猫"
+
+
+def test_verified_results_stream_before_source_finishes(monkeypatch, html_source):
+    from threading import Thread
+
+    source = dict(html_source, bookSourceName="示例书源")
+    release_last = Event()
+    first_shown = Event()
+    finished = Event()
+
+    def fake_search(self, keyword, *, page=1):
+        return [SearchResult(name=f"{keyword}{index}", book_url=f"https://example.test/{index}",
+                             source_name="示例书源", source=source) for index in range(6)]
+
+    def fake_readable(result, **kwargs):
+        if result.book_url.endswith("/5"):
+            assert release_last.wait(3)
+        return True
+
+    monkeypatch.setattr(BookSourceEngine, "search", fake_search)
+    monkeypatch.setattr("bookworm.book_sources.engine.has_readable_chapters", fake_readable)
+
+    def run_search():
+        try:
+            search_multiple_sources(
+                [source], "三国演义", verify_readable=True,
+                on_results=lambda batch: first_shown.set(),
+            )
+        finally:
+            finished.set()
+
+    thread = Thread(target=run_search)
+    thread.start()
+    try:
+        assert first_shown.wait(3)
+        assert not finished.is_set()
+    finally:
+        release_last.set()
+        thread.join(3)
+    assert finished.is_set()
+
+
+def test_search_enter_focuses_results_and_streams_at_most_five_per_update(monkeypatch):
+    from types import SimpleNamespace
+    from bookworm.book_sources import gui
+
+    results = [SearchResult(name=f"书{index}", book_url=f"https://example.test/{index}")
+               for index in range(12)]
+    queued = []
+    search_options = {}
+
+    def fake_search(sources, keyword, **options):
+        search_options.update(options)
+        options["on_results"](results)
+        return results
+
+    class ImmediateThread:
+        def __init__(self, *, target, **kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(gui, "search_multiple_sources", fake_search)
+    monkeypatch.setattr(gui.threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(wx, "CallAfter", lambda callback, *args: queued.append((callback, args)))
+    listing = SimpleNamespace(DeleteAllItems=Mock(), SetFocus=Mock())
+    dialog = SimpleNamespace(
+        keyword=SimpleNamespace(GetValue=lambda: "三国演义"),
+        source_choice=SimpleNamespace(GetSelection=lambda: 0),
+        visible_sources=[{}], _cancel_event=Event(), _begin_operation=lambda: 7,
+        results_list=listing, status=SimpleNamespace(SetLabel=Mock()),
+        _add_search_results=Mock(), _finish_search=Mock(), _finish_error=Mock(),
+        _show_progress=Mock(), results=[],
+    )
+    BookSearchDialog._on_search(dialog, object())
+    listing.SetFocus.assert_called_once_with()
+    batches = [args[1] for callback, args in queued if callback == dialog._add_search_results]
+    assert [len(batch) for batch in batches] == [5, 5, 2]
+    assert search_options["minimum_results"] == 5
+
+
+def test_search_probe_rejects_book_with_directory_but_empty_chapter(html_source):
+    book_url = "https://example.test/book/1"
+    toc_url = book_url + "/toc"
+    first_url = book_url + "/1"
+    last_url = book_url + "/2"
+    responses = {
+        ("GET", book_url): FakeResponse(
+            '<h1>测试书</h1><a id="toc" href="/book/1/toc">目录</a>'
+        ),
+        ("GET", toc_url): FakeResponse(
+            '<div class="chapter"><a href="/book/1/1">第一章</a></div>'
+            '<div class="chapter"><a href="/book/1/2">第二章</a></div>'
+        ),
+        ("GET", first_url): FakeResponse('<div id="content">第一章正文</div>'),
+        ("GET", last_url): FakeResponse('<div id="other">没有正文节点</div>'),
+    }
+    result = SearchResult(name="测试书", book_url=book_url, source=html_source)
+    session = FakeSession(responses)
+    engine = BookSourceEngine(html_source, session=session)
+    assert not has_readable_chapters(result, engine=engine)
+    assert [url for _, url, _ in session.requests] == [book_url, toc_url, first_url, last_url]
+    responses[("GET", last_url)] = FakeResponse('<div id="content">第二章正文</div>')
+    assert has_readable_chapters(result, engine=engine)
+
+
+def test_search_probe_checks_first_middle_and_latest_chapters(html_source):
+    result = SearchResult(name="测试书", book_url="https://example.test/book",
+                          last_chapter="第五章", source=html_source)
+    chapters = [Chapter(f"第{number}章", f"https://example.test/{number}")
+                for number in range(1, 6)]
+    engine = Mock()
+    engine.get_book_info.return_value = (result, "https://example.test/toc")
+    engine.get_chapters.return_value = chapters
+    engine.get_chapter_content.side_effect = lambda chapter, **kwargs: "正文" if chapter != chapters[2] else ""
+
+    assert not has_readable_chapters(result, engine=engine)
+    assert [item.args[0] for item in engine.get_chapter_content.call_args_list] == [chapters[0], chapters[2]]
+    engine.get_chapter_content.reset_mock()
+    engine.get_chapter_content.side_effect = lambda chapter, **kwargs: "正文"
+    assert has_readable_chapters(result, engine=engine)
+    assert [item.args[0] for item in engine.get_chapter_content.call_args_list] == [
+        chapters[0], chapters[2], chapters[4],
+    ]
+
+
+def test_auto_search_streams_only_books_with_readable_chapters(monkeypatch, html_source):
+    sources = [dict(html_source, bookSourceName=name) for name in ("失效源", "可读源")]
+
+    def fake_search(self, keyword, *, page=1):
+        name = self.source["bookSourceName"]
+        return [SearchResult(name=keyword, book_url=f"https://example.test/{name}",
+                             source_name=name, source=self.source)]
+
+    monkeypatch.setattr(BookSourceEngine, "search", fake_search)
+    monkeypatch.setattr("bookworm.book_sources.engine.has_readable_chapters",
+                        lambda result, **kwargs: result.source_name == "可读源")
+    streamed = []
+    results = search_multiple_sources(
+        sources, "测试书", verify_readable=True, batch_size=2,
+        on_results=lambda batch: streamed.extend(batch),
+    )
+    assert [result.source_name for result in results] == ["可读源"]
+    assert [result.source_name for result in streamed] == ["可读源"]
+
+
+def test_unreadable_preferred_result_does_not_scan_every_source(monkeypatch, html_source):
+    sources = [dict(html_source, bookSourceName="七猫", bookSourceUrl="https://www.qimao.com")]
+    sources += [dict(html_source, bookSourceName=f"备用源{index}") for index in range(4)]
+    searched = []
+
+    def fake_search(self, keyword, *, page=1):
+        name = self.source["bookSourceName"]
+        searched.append(name)
+        if name != "七猫":
+            return []
+        return [SearchResult(name=keyword, book_url="https://www.qimao.com/book",
+                             source_name=name, source=self.source)]
+
+    monkeypatch.setattr(BookSourceEngine, "search", fake_search)
+    monkeypatch.setattr("bookworm.book_sources.engine.has_readable_chapters",
+                        lambda result, **kwargs: False)
+    assert search_multiple_sources(
+        sources, "测试书", verify_readable=True, batch_size=1,
+        max_extra_batches=1,
+    ) == []
+    assert searched == ["七猫", "备用源0", "备用源1"]

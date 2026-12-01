@@ -22,6 +22,7 @@ from .engine import (
     BookSourceEngine,
     BookSourceError,
     SearchResult,
+    filter_readable_results,
     get_explore_categories,
     make_default_filename,
     safe_folder_name,
@@ -69,6 +70,7 @@ class BookSearchDialog(wx.Dialog):
         self._cancel_event = threading.Event()
         self._download_in_progress = False
         self._download_progress_message = ""
+        self._split_chapters = False
         self._create_controls()
         self._load_sources()
         self.Bind(wx.EVT_CLOSE, self._on_close)
@@ -101,9 +103,9 @@ class BookSearchDialog(wx.Dialog):
         outer.Add(category_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
 
         search_row = wx.BoxSizer(wx.HORIZONTAL)
-        search_row.Add(wx.StaticText(panel, label="书名："), 0, wx.ALIGN_CENTER_VERTICAL)
+        search_row.Add(wx.StaticText(panel, label="书名或作者："), 0, wx.ALIGN_CENTER_VERTICAL)
         self.keyword = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
-        self.keyword.SetName("要搜索的书名")
+        self.keyword.SetName("要搜索的书名或作者")
         search_row.Add(self.keyword, 1, wx.RIGHT, 10)
         self.search_button = wx.Button(panel, label="搜索")
         self.search_button.SetDefault()
@@ -126,15 +128,9 @@ class BookSearchDialog(wx.Dialog):
         outer.Add(self.status, 0, wx.EXPAND | wx.ALL, 10)
 
         button_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.download_button = wx.Button(panel, label="下载所选电子书...")
-        self.download_button.Enable(False)
-        self.split_chapters = wx.CheckBox(panel, label="按章节分别保存为 TXT")
-        self.split_chapters.SetName("分章下载")
         self.cancel_button = wx.Button(panel, label="取消当前任务")
         self.cancel_button.Enable(False)
         close_button = wx.Button(panel, wx.ID_CLOSE, "关闭")
-        button_row.Add(self.split_chapters, 0, wx.RIGHT | wx.ALIGN_CENTER_VERTICAL, 12)
-        button_row.Add(self.download_button, 0, wx.RIGHT, 8)
         button_row.Add(self.cancel_button, 0, wx.RIGHT, 8)
         button_row.AddStretchSpacer()
         button_row.Add(close_button, 0)
@@ -146,10 +142,8 @@ class BookSearchDialog(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, self._on_browse_category, self.browse_button)
         self.Bind(wx.EVT_BUTTON, self._on_search, self.search_button)
         self.Bind(wx.EVT_TEXT_ENTER, self._on_search, self.keyword)
-        self.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_result_selected, self.results_list)
         self.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_browse_book, self.results_list)
         self.results_list.Bind(wx.EVT_CONTEXT_MENU, self._on_result_context_menu)
-        self.Bind(wx.EVT_BUTTON, self._on_download, self.download_button)
         self.Bind(wx.EVT_BUTTON, self._on_cancel, self.cancel_button)
         self.Bind(wx.EVT_BUTTON, self._on_import, self.import_button)
         self.Bind(wx.EVT_BUTTON, self._on_close, close_button)
@@ -158,8 +152,7 @@ class BookSearchDialog(wx.Dialog):
         for control in (
             self.group_choice, self.source_choice, self.category_choice,
             self.keyword, self.import_button, self.browse_button,
-            self.search_button, self.results_list, self.split_chapters,
-            self.download_button, self.cancel_button, close_button,
+            self.search_button, self.results_list, self.cancel_button, close_button,
         ):
             control.Bind(wx.EVT_KEY_DOWN, self._on_progress_key_down)
 
@@ -238,10 +231,6 @@ class BookSearchDialog(wx.Dialog):
         self.source_choice.Enable(not busy)
         self.category_choice.Enable(not busy)
         self.browse_button.Enable(not busy and bool(self._categories))
-        self.download_button.Enable(
-            not busy and self.results_list.GetFirstSelected() != -1
-        )
-        self.split_chapters.Enable(not busy)
         self.cancel_button.Enable(busy)
 
     def _begin_operation(self) -> int:
@@ -260,7 +249,7 @@ class BookSearchDialog(wx.Dialog):
             if self.category_choice.GetSelection() > 0:
                 self._on_browse_category(event)
                 return
-            wx.MessageBox("请输入要搜索的书名。", "搜索电子书", wx.OK | wx.ICON_INFORMATION, self)
+            wx.MessageBox("请输入要搜索的书名或作者。", "搜索电子书", wx.OK | wx.ICON_INFORMATION, self)
             self.keyword.SetFocus()
             return
         if source_index < 0:
@@ -270,10 +259,11 @@ class BookSearchDialog(wx.Dialog):
         operation_id = self._begin_operation()
         self.results = []
         self.results_list.DeleteAllItems()
+        self.results_list.SetFocus()
         if source is None:
-            self.status.SetLabel(f"正在分批自动搜索全部书源：“{keyword}”...")
+            self.status.SetLabel(f"正在分批搜索并验证正文：“{keyword}”...")
         else:
-            self.status.SetLabel(f"正在使用“{source.get('bookSourceName')}”搜索“{keyword}”...")
+            self.status.SetLabel(f"正在使用“{source.get('bookSourceName')}”搜索并验证正文：“{keyword}”...")
 
         def auto_progress(completed: int, total: int, found: int, source_name: str):
             wx.CallAfter(
@@ -283,7 +273,10 @@ class BookSearchDialog(wx.Dialog):
             )
 
         def auto_results(new_results: list[SearchResult]):
-            wx.CallAfter(self._add_search_results, operation_id, new_results)
+            for offset in range(0, len(new_results), 5):
+                wx.CallAfter(
+                    self._add_search_results, operation_id, new_results[offset:offset + 5]
+                )
 
         def worker():
             try:
@@ -294,9 +287,16 @@ class BookSearchDialog(wx.Dialog):
                         cancel_event=self._cancel_event,
                         progress=auto_progress,
                         on_results=auto_results,
+                        minimum_results=5,
+                        verify_readable=True,
                     )
                 else:
                     results = BookSourceEngine(source).search(keyword)
+                    results = filter_readable_results(
+                        results, cancel_event=self._cancel_event,
+                        on_result=lambda result: auto_results([result]),
+                        query=keyword,
+                    )
             except Exception as exc:
                 log.exception("Book-source search failed")
                 wx.CallAfter(self._finish_error, operation_id, exc)
@@ -365,23 +365,20 @@ class BookSearchDialog(wx.Dialog):
     def _finish_search(self, operation_id: int, results: list[SearchResult], action="搜索"):
         if not self._is_current(operation_id):
             return
-        self.results = results
-        self.results_list.DeleteAllItems()
-        for result in results:
-            row = self.results_list.InsertItem(self.results_list.GetItemCount(), result.name)
-            self.results_list.SetItem(row, 1, result.last_chapter)
-            self.results_list.SetItem(row, 2, result.author)
-            self.results_list.SetItem(row, 3, result.source_name)
-            self.results_list.SetItem(row, 4, result.kind)
+        if len(self.results) != len(results):
+            self.results = []
+            self.results_list.DeleteAllItems()
+            self._add_search_results(operation_id, results)
         self.status.SetLabel(
             f"{action}完成，共找到 {len(results)} 本书。"
             if results
-            else "没有找到结果；可尝试其他书源或检查该书源是否仍有效。"
+            else "没有找到可读取正文的结果；可尝试其他书源或检查该书源是否仍有效。"
         )
         self._set_busy(False)
         if results:
-            self.results_list.SetItemState(0, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
-            self.results_list.SetFocus()
+            if self.results_list.GetFirstSelected() == -1:
+                state = wx.LIST_STATE_SELECTED | wx.LIST_STATE_FOCUSED
+                self.results_list.SetItemState(0, state, state)
         else:
             self.keyword.SetFocus()
 
@@ -396,7 +393,10 @@ class BookSearchDialog(wx.Dialog):
             self.results_list.SetItem(row, 3, result.source_name)
             self.results_list.SetItem(row, 4, result.kind)
         if self.results_list.GetFirstSelected() == -1:
-            self.results_list.SetItemState(0, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
+            state = wx.LIST_STATE_SELECTED | wx.LIST_STATE_FOCUSED
+            self.results_list.SetItemState(0, state, state)
+            self.results_list.EnsureVisible(0)
+            self.results_list.Update()
 
     def _finish_error(self, operation_id: int, error: Exception):
         if not self._is_current(operation_id):
@@ -408,9 +408,6 @@ class BookSearchDialog(wx.Dialog):
         message = str(error) if isinstance(error, BookSourceError) else f"未知错误：{error}"
         self.status.SetLabel(f"操作失败：{message}")
         wx.MessageBox(message, "电子书操作失败", wx.OK | wx.ICON_ERROR, self)
-
-    def _on_result_selected(self, event):
-        self.download_button.Enable(not self.cancel_button.IsEnabled())
 
     def _on_browse_book(self, event):
         selected = self.results_list.GetFirstSelected()
@@ -424,10 +421,16 @@ class BookSearchDialog(wx.Dialog):
         if self.results_list.GetFirstSelected() < 0:
             return
         menu = wx.Menu()
+        split_item = menu.AppendCheckItem(wx.ID_ANY, "按章节分别保存为 TXT")
+        split_item.Check(self._split_chapters)
+        menu.Bind(wx.EVT_MENU, self._on_toggle_split_chapters, split_item)
         download_item = menu.Append(wx.ID_ANY, "下载这本书...")
         menu.Bind(wx.EVT_MENU, self._on_download, download_item)
         self.results_list.PopupMenu(menu)
         menu.Destroy()
+
+    def _on_toggle_split_chapters(self, event):
+        self._split_chapters = event.IsChecked()
 
     def _on_download(self, event):
         selected = self.results_list.GetFirstSelected()
@@ -436,7 +439,7 @@ class BookSearchDialog(wx.Dialog):
         result = self.results[selected]
         saved_folder = config.conf["history"]["book_download_folder"]
         initial_folder = Path(saved_folder) if saved_folder and Path(saved_folder).is_dir() else default_download_folder()
-        split_chapters = self.split_chapters.GetValue()
+        split_chapters = self._split_chapters
         if split_chapters:
             target = self._choose_chapter_folder(result, initial_folder)
             if target is None:
@@ -552,8 +555,8 @@ class BookSearchDialog(wx.Dialog):
             self._download_progress_message = "下载已取消。"
             self.status.SetLabel(self._download_progress_message)
             return
-        from bookworm.feedback_sounds import play_failure
-        play_failure()
+        from bookworm.feedback_sounds import play_cue
+        play_cue("ebook_failure")
         detail = str(error) if isinstance(error, BookSourceError) else f"未知错误：{error}"
         message = (
             f"从书源“{source_name}”下载失败：{detail}\n\n"
@@ -568,8 +571,8 @@ class BookSearchDialog(wx.Dialog):
     def _finish_download(self, operation_id: int, saved_path: Path):
         if not self._is_current(operation_id):
             return
-        from bookworm.feedback_sounds import play_success
-        play_success()
+        from bookworm.feedback_sounds import play_cue
+        play_cue("ebook_success")
         self._download_in_progress = False
         self.SetTitle("搜索并下载电子书")
         self._set_busy(False)

@@ -21,7 +21,8 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
   </ItemGroup>
   <ItemGroup>
-    <None Update="任务结束.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="任务结束.wav" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <None Update="任务失败.wav" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\docs\release\使用说明.txt" Link="使用说明.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

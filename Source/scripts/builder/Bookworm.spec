@@ -87,6 +87,7 @@ HIDDEN_IMPORTS = [
     "winrt.windows.storage.streams",
     "win32cred",
     "win32timezone",
+    "bookworm.ai_search_gui",
     "vlc",
     "soundcard",
 ]

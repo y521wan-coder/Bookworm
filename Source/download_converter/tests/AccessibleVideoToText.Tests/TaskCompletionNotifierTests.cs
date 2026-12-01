@@ -89,4 +89,23 @@ public sealed class TaskCompletionNotifierTests
         using (notifier.Begin()) { }
         Assert.AreEqual(2, count);
     }
+
+    [TestMethod]
+    public void FailedTask_PlaysOnlyFailureCueAndResetsForNextTask()
+    {
+        var complete = 0;
+        var failed = 0;
+        var notifier = new TaskCompletionNotifier(() => complete++, () => failed++);
+        using (notifier.Begin())
+        {
+            using (notifier.Begin())
+                Assert.IsTrue(notifier.TryMarkFailure());
+            Assert.AreEqual(0, failed, "Nested stages do not play before the task ends.");
+        }
+        Assert.AreEqual(0, complete);
+        Assert.AreEqual(1, failed);
+        using (notifier.Begin()) { }
+        Assert.AreEqual(1, complete);
+        Assert.IsFalse(notifier.TryMarkFailure());
+    }
 }

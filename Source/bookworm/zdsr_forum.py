@@ -19,7 +19,7 @@ from bs4 import BeautifulSoup
 
 from bookworm.logger import logger
 from bookworm import config
-from bookworm.feedback_sounds import play_failure, play_success
+from bookworm.feedback_sounds import play_cue
 
 try:
     import win32cred
@@ -1426,17 +1426,26 @@ class ZdsrForumDialog(wx.Dialog):
             try:
                 result = getattr(self.client, method)(*args)
             except Exception as exc:
-                wx.CallAfter(self._finish_new_thread_error, operation_id, exc)
+                wx.CallAfter(self._finish_forum_action_error, operation_id, exc, method)
             else:
-                wx.CallAfter(self._finish_forum_action, operation_id, result, current_url)
+                wx.CallAfter(self._finish_forum_action, operation_id, result, current_url, method)
 
         threading.Thread(target=worker, name="zdsr-forum-action", daemon=True).start()
 
-    def _finish_forum_action(self, operation_id, result, current_url):
+    def _finish_forum_action(self, operation_id, result, current_url, method):
         if not self._is_current(operation_id):
             return
+        if method == "check_in":
+            play_cue("forum_checkin_success")
         self._set_busy(False, result)
         self._load_page(current_url, add_history=False, menu_kind=self._menu_kind)
+
+    def _finish_forum_action_error(self, operation_id, error, method):
+        if not self._is_current(operation_id):
+            return
+        play_cue("forum_reply_failure" if method == "check_in" else "forum_post_failure")
+        self._set_busy(False, str(error))
+        wx.MessageBox(str(error), "争渡论坛", wx.OK | wx.ICON_ERROR, self)
 
     def _on_new_thread(self, _event):
         boards = [
@@ -1552,13 +1561,13 @@ class ZdsrForumDialog(wx.Dialog):
     def _finish_new_thread(self, operation_id, page, previous):
         if not self._is_current(operation_id):
             return
-        play_success()
+        play_cue("forum_post_success")
         self._finish_page(operation_id, page, previous, None)
 
     def _finish_new_thread_error(self, operation_id, error):
         if not self._is_current(operation_id):
             return
-        play_failure()
+        play_cue("forum_post_failure")
         self._set_busy(False, str(error))
         wx.MessageBox(str(error), "争渡论坛", wx.OK | wx.ICON_ERROR, self)
 
@@ -1670,7 +1679,7 @@ class ZdsrForumDialog(wx.Dialog):
             except Exception as exc:
                 wx.CallAfter(self._finish_new_thread_error, operation_id, exc)
             else:
-                wx.CallAfter(self._finish_page, operation_id, page, previous, None)
+                wx.CallAfter(self._finish_new_thread, operation_id, page, previous)
 
         threading.Thread(target=worker, name="zdsr-forum-edit", daemon=True).start()
 
@@ -1725,13 +1734,13 @@ class ZdsrForumDialog(wx.Dialog):
             return
         self._set_busy(False, "回复已提交。" if error is None else str(error))
         if error is None:
-            play_success()
+            play_cue("forum_reply_success")
             self._finish_page(operation_id, page, None)
             if page.posts:
                 self.link_list.SetSelection(len(page.posts) - 1)
                 self.link_list.SetFocus()
         else:
-            play_failure()
+            play_cue("forum_reply_failure")
             wx.MessageBox(str(error), "指定回复", wx.OK | wx.ICON_ERROR, self)
 
     @staticmethod

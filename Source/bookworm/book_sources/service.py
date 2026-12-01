@@ -5,6 +5,7 @@ from __future__ import annotations
 import wx
 
 from bookworm.logger import logger
+from bookworm.feedback_sounds import play_cue
 from bookworm.service import BookwormService
 
 from .gui import BookSearchDialog
@@ -59,8 +60,10 @@ class BookSourceService(BookwormService):
         try:
             info = self.store.import_file(selected_path)
         except BookSourceValidationError as exc:
+            play_cue("task_failure")
             wx.MessageBox(str(exc), "导入书源失败", wx.OK | wx.ICON_ERROR, self.view)
             return
+        play_cue("book_sources_imported")
         wx.MessageBox(
             f"导入成功：共 {info.total} 个书源，其中 {info.compatible} 个可安全使用。",
             "导入书源",

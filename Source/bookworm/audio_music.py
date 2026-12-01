@@ -19,7 +19,7 @@ import requests
 import wx
 
 from bookworm import paths
-from bookworm.feedback_sounds import play_failure, play_success
+from bookworm.feedback_sounds import play_cue
 from bookworm.local_music import LocalMusicDialog, play_order
 
 SEARCH_URL = "https://music.163.com/api/search/get"
@@ -41,15 +41,6 @@ class BrowseEntry:
     kind: str
     entry_id: str
     subtitle: str = ""
-
-
-ARTIST_GROUPS = (
-    ("华语男歌手", "1001"), ("华语女歌手", "1002"), ("华语组合", "1003"),
-    ("欧美男歌手", "2001"), ("欧美女歌手", "2002"), ("欧美组合", "2003"),
-    ("日本男歌手", "6001"), ("日本女歌手", "6002"), ("日本组合", "6003"),
-    ("韩国男歌手", "7001"), ("韩国女歌手", "7002"), ("韩国组合", "7003"),
-    ("其他男歌手", "4001"), ("其他女歌手", "4002"), ("其他组合", "4003"),
-)
 
 
 def _catalog_get(path: str, params: dict | None = None) -> dict:
@@ -95,8 +86,8 @@ def browse_entry(entry: BrowseEntry, offset: int = 0) -> tuple[str, list[BrowseE
                         f"{item.get('trackCount', 0)} 首")
             for item in data.get("playlists") or [] if isinstance(item, dict) and item.get("id")
         ]
-    if entry.kind == "artist_group":
-        data = _catalog_get("artist/list", {"cat": entry.entry_id, "limit": 30, "offset": offset})
+    if entry.kind == "artist_list":
+        data = _catalog_get("artist/list", {"limit": 30, "offset": offset})
         return "artists", [
             BrowseEntry(str(item.get("name") or "未命名歌手"), "artist", str(item["id"]),
                         f"{item.get('musicSize', 0)} 首")
@@ -282,9 +273,7 @@ class AudioMusicDialog(wx.Dialog):
         source_row.Add(wx.StaticText(panel, label="音源："), 0, wx.ALIGN_CENTER_VERTICAL)
         self.source_choice = wx.Choice(panel)
         self.source_choice.SetName("洛雪音乐源")
-        source_row.Add(self.source_choice, 1, wx.RIGHT, 8)
-        imp = wx.Button(panel, label="导入音源...")
-        source_row.Add(imp)
+        source_row.Add(self.source_choice, 1)
         layout.Add(source_row, 0, wx.EXPAND | wx.ALL, 10)
         search_row = wx.BoxSizer(wx.HORIZONTAL)
         search_row.Add(wx.StaticText(panel, label="歌曲或有声作品："), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -313,9 +302,7 @@ class AudioMusicDialog(wx.Dialog):
         self.status = wx.StaticText(panel, label="输入名称搜索；回车或双击试听。")
         layout.Add(self.status, 0, wx.ALL, 10)
         actions = wx.BoxSizer(wx.HORIZONTAL)
-        download = wx.Button(panel, label="下载到本地...")
         close = wx.Button(panel, wx.ID_CLOSE, "关闭")
-        actions.Add(download, 0, wx.RIGHT, 8)
         actions.AddStretchSpacer()
         actions.Add(close)
         layout.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
@@ -324,16 +311,16 @@ class AudioMusicDialog(wx.Dialog):
         outer.Add(panel, 1, wx.EXPAND)
         self.SetSizer(outer)
         self._refresh_sources()
-        imp.Bind(wx.EVT_BUTTON, self._import)
         search.Bind(wx.EVT_BUTTON, self._search)
         categories.Bind(wx.EVT_BUTTON, self._open_categories)
         local_music.Bind(wx.EVT_BUTTON, self._open_local_music)
         artists.Bind(wx.EVT_BUTTON, self._open_artists)
         self.keyword.Bind(wx.EVT_TEXT_ENTER, self._search)
-        download.Bind(wx.EVT_BUTTON, lambda event: self._audio(False))
         self.results.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda event: self._activate_item())
         self.results.Bind(wx.EVT_CHAR_HOOK, self._on_list_key)
         self.results.Bind(wx.EVT_CONTEXT_MENU, self._show_song_menu)
+        self.source_choice.Bind(wx.EVT_CONTEXT_MENU, self._show_song_menu)
+        self.keyword.Bind(wx.EVT_CONTEXT_MENU, self._show_song_menu)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_dialog_key)
         close.Bind(wx.EVT_BUTTON, lambda event: self.Close())
         self.CentreOnParent()
@@ -373,10 +360,19 @@ class AudioMusicDialog(wx.Dialog):
             menu.AppendSeparator()
         item = menu.Append(wx.ID_ANY, "我的列表")
         menu.Bind(wx.EVT_MENU, lambda evt: self._open_library(), item)
+        menu.AppendSeparator()
+        item = menu.Append(wx.ID_ANY, "导入音源...")
+        menu.Bind(wx.EVT_MENU, self._import, item)
+        item = menu.Append(wx.ID_ANY, "下载到本地...")
+        item.Enable(selected and bool(self.songs) and not self.entries)
+        menu.Bind(wx.EVT_MENU, lambda evt: self._audio(False), item)
         self.results.PopupMenu(menu)
         menu.Destroy()
 
     def _on_dialog_key(self, event):
+        if event.GetKeyCode() == wx.WXK_MENU or (event.GetKeyCode() == wx.WXK_F10 and event.ShiftDown()):
+            self._show_song_menu(event)
+            return
         if self._download_active and not event.HasAnyModifiers():
             key = event.GetKeyCode()
             raw = getattr(event, "GetRawKeyCode", lambda: None)()
@@ -440,10 +436,11 @@ class AudioMusicDialog(wx.Dialog):
         if not self:
             return
         if error:
+            failed_download = self._download_active
             if self._download_active:
                 self._download_active = False
                 self.SetTitle("有声音乐")
-            play_failure()
+            play_cue("music_failure" if failed_download else "task_failure")
             self.status.SetLabel("操作失败：" + error[:200])
             wx.MessageBox(error, "有声音乐", wx.OK | wx.ICON_ERROR, self)
         else:
@@ -466,8 +463,12 @@ class AudioMusicDialog(wx.Dialog):
             dialog.ShowModal()
 
     def _open_artists(self, event):
-        entries = [BrowseEntry(name, "artist_group", code) for name, code in ARTIST_GROUPS]
-        self._show_entries(entries, "歌手分类", reset=True)
+        listing = BrowseEntry("歌手列表", "artist_list", "")
+        self.status.SetLabel("正在读取歌手列表...")
+        self._run(
+            lambda: browse_entry(listing),
+            lambda result: self._show_entries(result[1], "歌手列表", reset=True, parent=listing),
+        )
 
     def _open_library(self):
         self._show_songs(self.library.load(), reset=True)
@@ -623,7 +624,7 @@ class AudioMusicDialog(wx.Dialog):
             self.SetTitle("有声音乐")
             saved, source_name = result
             if not play:
-                play_success()
+                play_cue("music_success")
             self.status.SetLabel(f"已保存：{saved}" if not play else "即将使用内置播放器播放。")
             if play:
                 from bookworm.media_player import open_media_player

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import wx
 
+from bookworm.feedback_sounds import play_cue
+
 
 WINDOW_TITLE = "飞船消息朗读助手"
 
@@ -44,5 +46,6 @@ def open_wechat_reader(parent):
             cwd=str(executable.parent),
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
+        play_cue("wechat_started")
     except OSError as error:
         wx.MessageBox(f"无法打开飞船消息朗读助手：{error}", WINDOW_TITLE, wx.OK | wx.ICON_ERROR, parent)

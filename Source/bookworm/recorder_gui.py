@@ -2,18 +2,20 @@
 """Keyboard accessible recording controls."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import wx
 
 from bookworm import config
+from bookworm.feedback_sounds import play_cue
 from bookworm.recorder import RecorderSession, input_devices, suggested_path
-from bookworm.recorder_hotkeys import (ACTIONS, ACTION_LABELS, DEFAULT_KEYS,
-                                       KEY_CHOICES, MODIFIER_CHOICES, hotkey_name)
+from bookworm.recorder_hotkeys import ACTIONS, ACTION_LABELS, hotkey_name
 
 
 class RecorderWindow(wx.Frame):
     MODES = ("麦克风录音", "电脑全部声音内录", "指定浏览器标签页内录")
+    CUE_SETTLE_SECONDS = 0.3
 
     def __init__(self, parent):
         super().__init__(parent, title="飞船阅读录音机", size=(650, 530))
@@ -141,6 +143,7 @@ class RecorderWindow(wx.Frame):
         mode = ("mic", "system", "tab")[self.mode.GetSelection()]
         index = self.device.GetSelection()
         if mode != "tab" and index == wx.NOT_FOUND:
+            play_cue("task_failure")
             wx.MessageBox("没有选中可用的录音设备。", "飞船阅读录音机", wx.OK | wx.ICON_ERROR, self)
             return
         try:
@@ -150,9 +153,12 @@ class RecorderWindow(wx.Frame):
                 self.devices[index].id if mode != "tab" else None,
                 on_update=lambda state, message: wx.CallAfter(self._update, state, message),
             )
+            play_cue("recording_start", wait=True)
+            time.sleep(self.CUE_SETTLE_SECONDS)
             self.session.start()
         except Exception as exc:
             self.session = None
+            play_cue("task_failure")
             wx.MessageBox(str(exc), "无法开始录音", wx.OK | wx.ICON_ERROR, self)
             return
         self.mode.Disable()
@@ -167,10 +173,16 @@ class RecorderWindow(wx.Frame):
 
     def _pause(self, _event):
         if self.session and self.session.pause():
+            play_cue("recording_pause", wait=True)
             self.pause_button.Disable()
             self.resume_button.Enable()
 
     def _resume(self, _event):
+        if (self.session and self.session.paused and
+                not self.session.stop_event.is_set() and
+                not self.session.done_event.is_set()):
+            play_cue("recording_resume", wait=True)
+            time.sleep(self.CUE_SETTLE_SECONDS)
         if self.session and self.session.resume():
             self.resume_button.Disable()
             self.pause_button.Enable()
@@ -193,6 +205,10 @@ class RecorderWindow(wx.Frame):
     def _update(self, state, message):
         if self.IsBeingDeleted():
             return
+        if state == "done":
+            play_cue("recording_saved")
+        elif state == "error":
+            play_cue("task_failure")
         if state in ("waiting", "recording", "paused"):
             self.status.SetLabel(message)
             self.pause_button.Enable(state == "recording")
@@ -227,78 +243,5 @@ def open_recorder(parent):
     window.mode.SetFocus()
 
 
-class ShortcutSettingsDialog(wx.Dialog):
-    """Tab through modifiers, arrow through keys, Space checks one key."""
-
-    def __init__(self, parent, manager):
-        super().__init__(parent, title="设置录音机全局快捷键", size=(470, 540))
-        self.manager = manager
-        panel = wx.Panel(self)
-        layout = wx.BoxSizer(wx.VERTICAL)
-        layout.Add(wx.StaticText(panel, label="选择要设置的录音操作"), 0, wx.ALL, 8)
-        self.action = wx.Choice(panel, choices=[ACTION_LABELS[action] for action in ACTIONS])
-        self.action.SetSelection(0)
-        layout.Add(self.action, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
-        layout.Add(wx.StaticText(panel, label="用 Tab 选择组合键，按空格勾选"), 0, wx.ALL, 8)
-        self.modifiers = []
-        for label, bit in MODIFIER_CHOICES:
-            checkbox = wx.CheckBox(panel, label=label)
-            layout.Add(checkbox, 0, wx.LEFT | wx.BOTTOM, 8)
-            self.modifiers.append((checkbox, bit))
-        layout.Add(wx.StaticText(panel, label="用上下光标找主键，按空格选中；不使用可禁用该操作的快捷键"), 0, wx.ALL, 8)
-        self.keys = wx.CheckListBox(panel, choices=KEY_CHOICES)
-        layout.Add(self.keys, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
-        row = wx.BoxSizer(wx.HORIZONTAL)
-        confirm = wx.Button(panel, wx.ID_OK, "确认")
-        cancel = wx.Button(panel, wx.ID_CANCEL, "取消")
-        row.Add(confirm, 0, wx.RIGHT, 8)
-        row.Add(cancel)
-        layout.Add(row, 0, wx.ALL, 8)
-        panel.SetSizer(layout)
-        outer = wx.BoxSizer(wx.VERTICAL)
-        outer.Add(panel, 1, wx.EXPAND)
-        self.SetSizer(outer)
-        self.action.Bind(wx.EVT_CHOICE, self._load_action)
-        self.keys.Bind(wx.EVT_SET_FOCUS, self._focus_keys)
-        self.keys.Bind(wx.EVT_CHECKLISTBOX, self._check_one)
-        confirm.Bind(wx.EVT_BUTTON, self._confirm)
-        self._load_action(None)
-        self.action.SetFocus()
-
-    def _load_action(self, _event):
-        action = ACTIONS[self.action.GetSelection()]
-        combo = self.manager.current[action]
-        mods, key = combo if combo else (wx.MOD_CONTROL | wx.MOD_ALT, DEFAULT_KEYS[action])
-        for checkbox, bit in self.modifiers:
-            checkbox.SetValue(bool(mods & bit))
-        for index in range(len(KEY_CHOICES)):
-            self.keys.Check(index, KEY_CHOICES[index] == key)
-        self._selected_key_index = KEY_CHOICES.index(key)
-        if _event is None:
-            self.keys.SetSelection(self._selected_key_index)
-
-    def _focus_keys(self, event):
-        self.keys.SetSelection(self._selected_key_index)
-        event.Skip()
-
-    def _check_one(self, event):
-        selected = event.GetInt()
-        if self.keys.IsChecked(selected):
-            for index in range(len(KEY_CHOICES)):
-                if index != selected:
-                    self.keys.Check(index, False)
-
-    def _confirm(self, _event):
-        checked = self.keys.GetCheckedItems()
-        if len(checked) != 1:
-            wx.MessageBox("请选择一个主键并按空格选中。", "快捷键设置", wx.OK | wx.ICON_ERROR, self)
-            return
-        key = KEY_CHOICES[checked[0]]
-        mods = sum(bit for checkbox, bit in self.modifiers if checkbox.GetValue())
-        combo = None if key == "不使用" else (mods, key)
-        try:
-            self.manager.apply(ACTIONS[self.action.GetSelection()], combo)
-        except Exception as exc:
-            wx.MessageBox(str(exc), "无法设置快捷键", wx.OK | wx.ICON_ERROR, self)
-            return
-        self.EndModal(wx.ID_OK)
+# Preserve the recorder dialog import while sharing the implementation.
+from bookworm.global_hotkeys_gui import GlobalHotkeySettingsDialog as ShortcutSettingsDialog

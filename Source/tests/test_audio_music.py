@@ -1,8 +1,91 @@
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from bookworm import audio_music
+
+
+def test_artist_browse_uses_real_unclassified_catalog(monkeypatch):
+    requests_seen = []
+
+    def catalog(path, params=None):
+        requests_seen.append((path, params))
+        return {"artists": [{"id": 3684, "name": "林俊杰", "musicSize": 605}]}
+
+    monkeypatch.setattr(audio_music, "_catalog_get", catalog)
+    listing = audio_music.BrowseEntry("歌手列表", "artist_list", "")
+    kind, artists = audio_music.browse_entry(listing, offset=30)
+    assert requests_seen == [("artist/list", {"limit": 30, "offset": 30})]
+    assert kind == "artists"
+    assert artists == [audio_music.BrowseEntry("林俊杰", "artist", "3684", "605 首")]
+
+
+def test_artist_button_opens_catalog_list_without_gender_groups(monkeypatch):
+    shown = Mock()
+    dialog = SimpleNamespace(status=SimpleNamespace(SetLabel=Mock()), _show_entries=shown)
+    dialog._run = lambda work, done: done(work())
+    monkeypatch.setattr(audio_music, "browse_entry", lambda entry: (
+        "artists", [audio_music.BrowseEntry("歌手", "artist", "1")],
+    ))
+    audio_music.AudioMusicDialog._open_artists(dialog, None)
+    entries, label = shown.call_args.args
+    assert label == "歌手列表"
+    assert entries[0].kind == "artist"
+    assert shown.call_args.kwargs["parent"].kind == "artist_list"
+    assert shown.call_args.kwargs["reset"] is True
+
+
+@pytest.mark.parametrize("selection,download_enabled", [(0, True), (-1, False)])
+def test_music_context_menu_keeps_import_and_download(monkeypatch, selection, download_enabled):
+    items = {}
+    handlers = {}
+
+    class Menu:
+        def Append(self, _id, label):
+            item = Mock()
+            items[label] = item
+            return item
+
+        def AppendSeparator(self):
+            pass
+
+        def Bind(self, _event, callback, item):
+            handlers[next(label for label, value in items.items() if value is item)] = callback
+
+        def GetMenuItemCount(self):
+            return len(items)
+
+        def Destroy(self):
+            pass
+
+    monkeypatch.setattr(audio_music.wx, "Menu", Menu)
+    results = Mock()
+    results.GetFirstSelected.return_value = selection
+    dialog = SimpleNamespace(
+        results=results, entries=[], songs=[object()], _parent_entry=None,
+        _import=Mock(), _audio=Mock(), _open_library=Mock(),
+        _add_to_library=Mock(), _remove_from_library=Mock(),
+    )
+    audio_music.AudioMusicDialog._show_song_menu(dialog, None)
+
+    assert "导入音源..." in items
+    assert "下载到本地..." in items
+    items["下载到本地..."].Enable.assert_called_once_with(download_enabled)
+    handlers["导入音源..."](None)
+    dialog._import.assert_called_once_with(None)
+    if download_enabled:
+        handlers["下载到本地..."](None)
+        dialog._audio.assert_called_once_with(False)
+    results.PopupMenu.assert_called_once()
+
+
+def test_music_context_menu_key_works_outside_song_list():
+    dialog = SimpleNamespace(_show_song_menu=Mock())
+    event = SimpleNamespace(GetKeyCode=lambda: audio_music.wx.WXK_MENU, ShiftDown=lambda: False)
+    audio_music.AudioMusicDialog._on_dialog_key(dialog, event)
+    dialog._show_song_menu.assert_called_once_with(event)
 
 
 def test_lossless_retries_sources_until_flac(monkeypatch, tmp_path):

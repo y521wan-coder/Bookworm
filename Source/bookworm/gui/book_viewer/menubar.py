@@ -249,6 +249,8 @@ class FileMenu(BaseMenu):
         threading.Thread(target=worker, name="bookworm-update-check", daemon=True).start()
 
     def _show_update_error(self, message):
+        from bookworm.feedback_sounds import play_cue
+        play_cue("task_failure")
         self.Enable(self.check_updates_id, True)
         wx.MessageBox(message, "检查更新", wx.OK | wx.ICON_ERROR, self.view)
 
@@ -257,6 +259,8 @@ class FileMenu(BaseMenu):
         if update is None:
             wx.MessageBox("当前已是最新版本。", "检查更新", wx.OK | wx.ICON_INFORMATION, self.view)
             return
+        from bookworm.feedback_sounds import play_cue
+        play_cue("update_available")
         if wx.MessageBox(
             f"发现新版本 {update.version}。是否下载并安装？",
             "检查更新", wx.YES_NO | wx.ICON_QUESTION, self.view,
@@ -275,6 +279,8 @@ class FileMenu(BaseMenu):
         threading.Thread(target=worker, name="bookworm-update-download", daemon=True).start()
 
     def _install_update(self, installer):
+        from bookworm.feedback_sounds import play_cue
+        play_cue("update_downloaded")
         self.Enable(self.check_updates_id, True)
         try:
             subprocess.Popen([str(installer)], cwd=str(installer.parent))

@@ -9,7 +9,7 @@ namespace AccessibleVideoToText.App;
 public sealed class MainForm : Form
 {
     private readonly ClipboardBatchAnalyzer clipboardAnalyzer = new();
-    private readonly TaskCompletionNotifier completionNotifier = new(CompletionSound.Play);
+    private readonly TaskCompletionNotifier completionNotifier = new(CompletionSound.Play, FailureSound.Play);
     private readonly LocalDataPaths localDataPaths;
     private readonly DpapiSettingsStore settingsStore;
     private readonly IMediaProbe mediaProbe;
@@ -807,6 +807,7 @@ public sealed class MainForm : Form
                 batchCancellation.Token);
             if (outcome is not null)
             {
+                if (outcome.HasFailures) completionNotifier.TryMarkFailure();
                 SetCurrentResultDirectory(outcome.Paths.FirstOrDefault());
                 var names = outcome.Paths.Select(Path.GetFileName).Where(name => !string.IsNullOrWhiteSpace(name));
                 resultText.Text = outcome.Summary + Environment.NewLine +
@@ -1154,7 +1155,8 @@ public sealed class MainForm : Form
                     paths,
                     wasBatch,
                     resultSummary,
-                    partialSuccess);
+                    partialSuccess,
+                    partialSuccess || failed > 0);
             }
 
             var operationId = response.Payload.GetProperty("operation_id").GetString() ?? string.Empty;
@@ -1374,7 +1376,8 @@ public sealed class MainForm : Form
         IReadOnlyList<string> Paths,
         bool WasBatch,
         string Summary,
-        bool IsPartialSuccess = false);
+        bool IsPartialSuccess = false,
+        bool HasFailures = false);
 
     private async Task<FeichuanWorkerClient> EnsureWorkerClientAsync(CancellationToken cancellationToken)
     {
@@ -2017,6 +2020,7 @@ public sealed class MainForm : Form
         catch (Exception exception) when (
             exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
+            completionNotifier.TryMarkFailure();
             ReportStatus(ToActionableError(exception), true);
             return;
         }
@@ -2202,6 +2206,7 @@ public sealed class MainForm : Form
             catch (Exception exception) when (
                 exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
             {
+                completionNotifier.TryMarkFailure();
                 ReportStatus(ToActionableError(exception), true);
                 return;
             }
@@ -2275,6 +2280,7 @@ public sealed class MainForm : Form
         catch (Exception exception) when (
             exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
+            completionNotifier.TryMarkFailure();
             ReportStatus(ToActionableError(exception), true);
             return;
         }
@@ -2961,7 +2967,10 @@ public sealed class MainForm : Form
         if (actionRequired && (message.Contains("失败", StringComparison.Ordinal) ||
             message.Contains("错误", StringComparison.Ordinal)))
         {
-            try { SystemSounds.Hand.Play(); }
+            try
+            {
+                if (!completionNotifier.TryMarkFailure()) FailureSound.Play();
+            }
             catch (Exception) { /* Sound must not affect task results. */ }
         }
     }

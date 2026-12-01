@@ -54,6 +54,12 @@ from .state import StateProvider
 
 log = logger.getChild(__name__)
 
+HOME_ITEMS = (
+    "电子书", "争渡论坛", "有声音乐", "飞船消息朗读助手", "飞船下载工具",
+    "录音机", "AI 大模型搜索", "首选项...  Ctrl+Shift+P", "退出",
+)
+EBOOK_ITEMS = ("打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...")
+
 # Style to wx TextCtrl Styles
 STYLE_TO_WX_TEXT_ATTR_STYLES = {
     Style.BOLD: (wx.TextAttr.SetFontWeight, (wx.FONTWEIGHT_BOLD,)),
@@ -322,6 +328,19 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         if self.GetMenuBar() is not None:
             self.SetMenuBar(None)
         self.mainPanel.Layout()
+        self._show_home_items()
+
+    def _show_home_items(self):
+        self._home_section = "home"
+        self.homeList.Set(HOME_ITEMS)
+        self.homeList.SetName("飞船阅读首页")
+        self.homeList.SetSelection(0)
+        self.homeList.SetFocus()
+
+    def _show_ebook_items(self, _event):
+        self._home_section = "ebooks"
+        self.homeList.Set(EBOOK_ITEMS)
+        self.homeList.SetName("电子书")
         self.homeList.SetSelection(0)
         self.homeList.SetFocus()
 
@@ -333,18 +352,24 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self.mainPanel.Layout()
 
     def on_home_action(self, event):
-        actions = (
-            self.fileMenu.onOpenEBook,
-            self.fileMenu.onOpenChapterFolder,
-            self.fileMenu.onOpenZdsrForum,
-            self.fileMenu.onOpenAudioMusic,
-            self.fileMenu.onSearchDownloadBooks,
-            lambda _: wechat_reader.open_wechat_reader(self),
-            lambda _: download_converter.open_download_converter(self),
-            self._open_recorder,
-            self.fileMenu.onPreferences,
-            lambda _: self.request_exit(),
-        )
+        if self._home_section == "ebooks":
+            actions = (
+                self.fileMenu.onOpenEBook,
+                self.fileMenu.onOpenChapterFolder,
+                self.fileMenu.onSearchDownloadBooks,
+            )
+        else:
+            actions = (
+                self._show_ebook_items,
+                self.fileMenu.onOpenZdsrForum,
+                self.fileMenu.onOpenAudioMusic,
+                lambda _: wechat_reader.open_wechat_reader(self),
+                lambda _: download_converter.open_download_converter(self),
+                self._open_recorder,
+                self._open_ai_search,
+                self.fileMenu.onPreferences,
+                lambda _: self.request_exit(),
+            )
         index = self.homeList.GetSelection()
         if 0 <= index < len(actions):
             actions[index](event)
@@ -357,9 +382,20 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             log.exception("Failed to open recorder")
             wx.MessageBox(str(exc), "无法打开录音机", wx.OK | wx.ICON_ERROR, self)
 
+    def _open_ai_search(self, _event):
+        try:
+            from bookworm.ai_search_gui import open_ai_search
+
+            open_ai_search(self)
+        except Exception as exc:
+            log.exception("Failed to open AI search")
+            wx.MessageBox(str(exc), "无法打开 AI 大模型搜索", wx.OK | wx.ICON_ERROR, self)
+
     def _on_home_key_down(self, event):
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
             self.on_home_action(event)
+        elif event.GetKeyCode() in (wx.WXK_BACK, wx.WXK_ESCAPE) and not event.HasAnyModifiers() and self._home_section == "ebooks":
+            self._show_home_items()
         else:
             event.Skip()
 
@@ -370,6 +406,8 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self._home_alt_pressed = False
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
             self.on_home_action(event)
+        elif event.GetKeyCode() in (wx.WXK_BACK, wx.WXK_ESCAPE) and not event.HasAnyModifiers() and self._home_section == "ebooks":
+            self._show_home_items()
         else:
             event.Skip()
 
@@ -458,13 +496,9 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self.mainPanel = panel
         reader_panel = wx.Panel(panel)
         self.readerPanel = reader_panel
-        self.homeList = wx.ListBox(panel, choices=(
-            "打开本地电子书", "打开分张电子书文件夹", "争渡论坛", "有声音乐",
-            "搜索并下载电子书...", "飞船消息朗读助手", "飞船下载工具",
-            "录音机",
-            "首选项...  Ctrl+Shift+P", "退出",
-        ))
+        self.homeList = wx.ListBox(panel, choices=HOME_ITEMS)
         self.homeList.SetName("飞船阅读首页")
+        self._home_section = "home"
         self._home_alt_pressed = False
         self.homeList.Bind(wx.EVT_LISTBOX_DCLICK, self.on_home_action)
         self.homeList.Bind(wx.EVT_CHAR_HOOK, self._on_home_key)

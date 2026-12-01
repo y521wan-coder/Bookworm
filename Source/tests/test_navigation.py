@@ -7,7 +7,7 @@ import pytest
 
 from bookworm.document import SINGLE_PAGE_DOCUMENT_PAGER, Section
 from bookworm.gui import book_viewer
-from bookworm.gui.book_viewer import BookViewerWindow
+from bookworm.gui.book_viewer import BookViewerWindow, EBOOK_ITEMS, HOME_ITEMS
 from bookworm.gui.book_viewer.navigation import NavigationProvider
 from bookworm.gui.book_viewer.position_mapping import TextCtrlPositionMap
 from bookworm.gui.contentview_ctrl import ContentViewCtrl
@@ -21,6 +21,71 @@ if sys.platform == "win32":
 
 class StructuralNavigationHarness:
     navigate_to_structural_element = BookViewerWindow.navigate_to_structural_element
+
+
+def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
+    assert HOME_ITEMS[0] == "电子书"
+    assert len(HOME_ITEMS) == 9
+    assert EBOOK_ITEMS == (
+        "打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...",
+    )
+    assert not set(EBOOK_ITEMS) & set(HOME_ITEMS)
+    selected = [0]
+    items = []
+    name = []
+    actions = [Mock(), Mock(), Mock()]
+    listbox = SimpleNamespace(
+        GetSelection=lambda: selected[0],
+        SetSelection=lambda index: selected.__setitem__(0, index),
+        Set=lambda values: items.__setitem__(slice(None), values),
+        SetName=name.append,
+        SetFocus=Mock(),
+    )
+    viewer = SimpleNamespace(
+        homeList=listbox, _home_section="home",
+        fileMenu=SimpleNamespace(
+            onOpenEBook=actions[0], onOpenChapterFolder=actions[1],
+            onSearchDownloadBooks=actions[2], onOpenZdsrForum=Mock(),
+            onOpenAudioMusic=Mock(), onPreferences=Mock(),
+        ),
+        _open_recorder=Mock(), _open_ai_search=Mock(), request_exit=Mock(),
+    )
+    viewer._show_ebook_items = lambda event: BookViewerWindow._show_ebook_items(viewer, event)
+    viewer._show_home_items = lambda: BookViewerWindow._show_home_items(viewer)
+
+    BookViewerWindow.on_home_action(viewer, None)
+    assert viewer._home_section == "ebooks"
+    assert tuple(items) == EBOOK_ITEMS
+    assert name[-1] == "电子书"
+    for index in range(3):
+        selected[0] = index
+        BookViewerWindow.on_home_action(viewer, None)
+        actions[index].assert_called_once_with(None)
+
+    event = SimpleNamespace(GetKeyCode=lambda: book_viewer.wx.WXK_BACK,
+                            HasAnyModifiers=lambda: False)
+    BookViewerWindow._on_home_key_down(viewer, event)
+    assert viewer._home_section == "home"
+    assert tuple(items) == HOME_ITEMS
+    assert name[-1] == "飞船阅读首页"
+    assert selected[0] == 0
+
+    open_wechat = Mock()
+    open_downloader = Mock()
+    monkeypatch.setattr(book_viewer.wechat_reader, "open_wechat_reader", open_wechat)
+    monkeypatch.setattr(book_viewer.download_converter, "open_download_converter", open_downloader)
+    other_actions = (
+        viewer.fileMenu.onOpenZdsrForum, viewer.fileMenu.onOpenAudioMusic,
+        open_wechat, open_downloader, viewer._open_recorder,
+        viewer._open_ai_search, viewer.fileMenu.onPreferences,
+    )
+    for index, action in enumerate(other_actions, start=1):
+        selected[0] = index
+        BookViewerWindow.on_home_action(viewer, None)
+        action.assert_called_once()
+    selected[0] = 8
+    BookViewerWindow.on_home_action(viewer, None)
+    viewer.request_exit.assert_called_once_with()
 
 
 @pytest.mark.parametrize(

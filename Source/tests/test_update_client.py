@@ -38,8 +38,10 @@ class Session:
 
 def test_check_update_sends_contract_fields_and_uses_server_url():
     digest = "a" * 64
-    url = "https://cdn.example.org/releases/飞船阅读-Setup-2026.2.11.exe"
-    session = Session(Response({"update_available": True, "version": "2026.2.11",
+    version_parts = app.version.split(".")
+    newer_version = ".".join([*version_parts[:-1], str(int(version_parts[-1]) + 1)])
+    url = f"https://cdn.example.org/releases/飞船阅读-Setup-{newer_version}.exe"
+    session = Session(Response({"update_available": True, "version": newer_version,
                                 "download_url": url, "sha256": digest}))
     update = update_client.check_for_update(session)
     assert update.download_url == url

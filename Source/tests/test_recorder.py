@@ -23,23 +23,302 @@ def test_recorder_main_keys_cover_navigation_numpad_and_function_keys():
     assert len(recorder_hotkeys.KEY_CHOICES) == len(set(recorder_hotkeys.KEY_CHOICES))
 
 
-def test_changing_recording_action_keeps_focus_on_action_choice():
+def test_recorder_key_labels_are_chinese_and_keep_saved_key_ids():
+    labels = recorder_hotkeys.KEY_LABELS
+    assert len(labels) == len(set(labels)) == len(recorder_hotkeys.KEY_CHOICES)
+    assert labels[recorder_hotkeys.KEY_CHOICES.index("R")] == "R"
+    assert labels[recorder_hotkeys.KEY_CHOICES.index("F1")] == "F1"
+    assert labels[recorder_hotkeys.KEY_CHOICES.index("F2")] == "F2"
+    assert labels[recorder_hotkeys.KEY_CHOICES.index("1")] == "1"
+    assert labels[recorder_hotkeys.KEY_CHOICES.index("PageUp")] == "上翻页键"
+    assert labels[recorder_hotkeys.KEY_CHOICES.index("Num5")] == "小键盘 5"
+    assert labels[recorder_hotkeys.KEY_CHOICES.index(";")] == "分号键"
+    assert recorder_hotkeys.hotkey_name((0, "Space")) == "空格键"
+
+
+def test_recorder_save_cue_waits_for_recording_to_finish(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from bookworm import recorder_gui
+
+    played = []
+    monkeypatch.setattr(recorder_gui, "play_cue", played.append)
+    window = SimpleNamespace(
+        IsBeingDeleted=lambda: False,
+        status=Mock(), pause_button=Mock(), resume_button=Mock(),
+        mode=Mock(), duration=Mock(), path=Mock(), start_button=Mock(),
+        stop_button=Mock(), _mode_changed=Mock(),
+    )
+    for state, message in (
+        ("waiting", "等待标签页"),
+        ("recording", "正在录制选中的浏览器标签页"),
+        ("recording", "正在录制选中的浏览器标签页"),
+        ("paused", "录音已暂停"),
+        ("recording", "录音已继续"),
+        ("done", "saved.mp3"),
+    ):
+        recorder_gui.RecorderWindow._update(window, state, message)
+    assert played == ["recording_saved"]
+
+
+def test_recorder_cues_finish_before_capture_starts_or_resumes(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from bookworm import recorder_gui
+
+    events = []
+    monkeypatch.setattr(recorder_gui, "play_cue", lambda name, **kwargs: events.append((name, kwargs)))
+    monkeypatch.setattr(recorder_gui.time, "sleep", lambda seconds: events.append(("settle", seconds)))
+
+    class Session:
+        def __init__(self, *_args, **_kwargs):
+            self.paused = False
+            self.stop_event = SimpleNamespace(is_set=lambda: False)
+            self.done_event = SimpleNamespace(is_set=lambda: False)
+
+        def start(self):
+            events.append(("capture_start", None))
+
+        def pause(self):
+            self.paused = True
+            events.append(("capture_paused", None))
+            return True
+
+        def resume(self):
+            self.paused = False
+            events.append(("capture_resumed", None))
+            return True
+
+    monkeypatch.setattr(recorder_gui, "RecorderSession", Session)
+    control = Mock()
+    mode = Mock()
+    mode.GetSelection.return_value = 2
+    window = SimpleNamespace(
+        session=None, mode=mode,
+        device=control, duration=control, path=control, devices=[],
+        _save_settings=Mock(), CUE_SETTLE_SECONDS=0.3,
+        start_button=control, pause_button=control, resume_button=control,
+        stop_button=control, status=control,
+    )
+    recorder_gui.RecorderWindow._start(window, None)
+    recorder_gui.RecorderWindow._pause(window, None)
+    recorder_gui.RecorderWindow._resume(window, None)
+    assert events == [
+        ("recording_start", {"wait": True}), ("settle", 0.3),
+        ("capture_start", None), ("capture_paused", None),
+        ("recording_pause", {"wait": True}),
+        ("recording_resume", {"wait": True}), ("settle", 0.3),
+        ("capture_resumed", None),
+    ]
+
+
+def test_changing_recording_action_does_not_announce_key_list():
     from types import SimpleNamespace
     from unittest.mock import Mock
 
     from bookworm.recorder_gui import ShortcutSettingsDialog
 
-    keys = SimpleNamespace(Check=Mock(), SetSelection=Mock())
+    keys = SimpleNamespace(SetSelection=Mock(), SetFocus=Mock())
     dialog = SimpleNamespace(
-        action=SimpleNamespace(GetSelection=lambda: 0),
-        manager=SimpleNamespace(current={"start": None}),
+        actions=recorder_hotkeys.ACTIONS,
+        action=SimpleNamespace(GetSelection=lambda: 0, SetFocus=Mock()),
+        pending={"start": None}, _editing_action=None,
+        _key_selection_pending=None,
         modifiers=[(SimpleNamespace(SetValue=Mock()), bit)
                    for _, bit in recorder_hotkeys.MODIFIER_CHOICES],
         keys=keys,
     )
     ShortcutSettingsDialog._load_action(dialog, object())
+    keys.SetFocus.assert_not_called()
+    dialog.action.SetFocus.assert_not_called()
     keys.SetSelection.assert_not_called()
-    assert dialog._selected_key_index == recorder_hotkeys.KEY_CHOICES.index("R")
+    assert dialog._key_selection_pending == recorder_hotkeys.KEY_CHOICES.index("不使用")
+
+
+def test_hotkey_dialog_keeps_arrow_selected_keys_when_switching_actions():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import wx
+    from bookworm.recorder_gui import ShortcutSettingsDialog
+
+    selected = [recorder_hotkeys.KEY_CHOICES.index("F1")]
+    action_index = [1]
+    dialog = SimpleNamespace(
+        actions=recorder_hotkeys.ACTIONS,
+        action=SimpleNamespace(GetSelection=lambda: action_index[0], SetFocus=Mock()),
+        pending=dict.fromkeys(recorder_hotkeys.ACTIONS), _editing_action="start",
+        _key_selection_pending=None,
+        modifiers=[(SimpleNamespace(GetValue=lambda: True, SetValue=Mock()), bit)
+                   for bit in (wx.MOD_CONTROL, wx.MOD_ALT, wx.MOD_WIN)],
+        keys=SimpleNamespace(GetSelection=lambda: selected[0],
+                             SetSelection=lambda index: selected.__setitem__(0, index)),
+    )
+    dialog._store_action = lambda: ShortcutSettingsDialog._store_action(dialog)
+    for i in range(1, 4):
+        action_index[0] = i
+        ShortcutSettingsDialog._load_action(dialog, object())
+        ShortcutSettingsDialog._focus_keys(dialog, SimpleNamespace(Skip=lambda: None))
+        selected[0] = recorder_hotkeys.KEY_CHOICES.index(f"F{i + 1}")
+    dialog._store_action()
+    assert dialog.pending == {a: (11, f"F{i + 1}") for i, a in enumerate(recorder_hotkeys.ACTIONS)}
+    action_index[0] = 0
+    ShortcutSettingsDialog._load_action(dialog, object())
+    assert dialog._key_selection_pending == recorder_hotkeys.KEY_CHOICES.index("F1")
+    ShortcutSettingsDialog._focus_keys(dialog, SimpleNamespace(Skip=lambda: None))
+    assert selected[0] == recorder_hotkeys.KEY_CHOICES.index("F1")
+
+
+def test_hotkey_dialog_preserves_each_key_without_tabbing_into_list():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import wx
+    from bookworm.recorder_gui import ShortcutSettingsDialog
+
+    action_index = [0]
+    selected = recorder_hotkeys.KEY_CHOICES.index("F1")
+    dialog = SimpleNamespace(
+        actions=recorder_hotkeys.ACTIONS,
+        action=SimpleNamespace(GetSelection=lambda: action_index[0]),
+        pending={"start": (wx.MOD_CONTROL, "F1"), "pause": (wx.MOD_ALT, "F2"),
+                 "resume": None, "stop": None},
+        _editing_action="start", _key_selection_pending=None,
+        modifiers=[(SimpleNamespace(GetValue=lambda: True, SetValue=Mock()), wx.MOD_CONTROL)],
+        keys=SimpleNamespace(GetSelection=lambda: selected, SetSelection=Mock()),
+    )
+    dialog._store_action = lambda: ShortcutSettingsDialog._store_action(dialog)
+    action_index[0] = 1
+    ShortcutSettingsDialog._load_action(dialog, object())
+    assert dialog._key_selection_pending == recorder_hotkeys.KEY_CHOICES.index("F2")
+    action_index[0] = 2
+    ShortcutSettingsDialog._load_action(dialog, object())
+    assert dialog.pending["pause"] == (wx.MOD_CONTROL, "F2")
+    assert dialog._key_selection_pending == recorder_hotkeys.KEY_CHOICES.index("不使用")
+    dialog.keys.SetSelection.assert_not_called()
+
+
+class HotkeyFrame:
+    def __init__(self):
+        self.registered = {}
+        self.blocked = set()
+
+    def Bind(self, *args, **kwargs):
+        pass
+
+    def Unbind(self, *args, **kwargs):
+        pass
+
+    def RegisterHotKey(self, hotkey_id, mods, key):
+        if key in self.blocked:
+            return False
+        self.registered[hotkey_id] = (mods, key)
+        return True
+
+    def UnregisterHotKey(self, hotkey_id):
+        self.registered.pop(hotkey_id)
+
+
+def test_all_hotkeys_survive_real_config_save_and_fresh_process(tmp_path, monkeypatch):
+    import subprocess
+    from io import StringIO
+    from bookworm import config
+    from bookworm.config.spec import config_spec
+
+    monkeypatch.setattr(config, "config_path", lambda name: tmp_path / name)
+    monkeypatch.setattr(config, "config_spec", StringIO(config_spec.getvalue()))
+    monkeypatch.setattr(config, "conf", config.ConfigProvider())
+    manager = recorder_hotkeys.RecorderHotkeys(HotkeyFrame())
+    expected = {a: (11, f"F{i + 1}") for i, a in enumerate(recorder_hotkeys.ACTIONS)}
+    manager.apply_all(expected)
+    manager.close()
+    # A fresh interpreter has an unread specification and no in-memory config.
+    script = '''
+import sys
+from pathlib import Path
+from bookworm import config
+config.config_path = lambda name: Path(sys.argv[1]) / name
+config.setup_config()
+s = config.conf['recorder_hotkeys']
+for i, a in enumerate(('start', 'pause', 'resume', 'stop')):
+    assert s[a + '_mods'] == 11, (a, s)
+    assert s[a + '_key'] == 'F' + str(i + 1), (a, s)
+'''
+    subprocess.run([sys.executable, "-c", script, str(tmp_path)], check=True)
+    config.conf.validate_and_write()
+    restored = recorder_hotkeys.RecorderHotkeys(HotkeyFrame())
+    assert restored.current == expected
+    assert restored.registered == set(recorder_hotkeys.ACTIONS)
+    restored.close()
+
+
+def test_recorder_hotkey_defaults_preserve_saved_user_choice(tmp_path, monkeypatch):
+    from io import StringIO
+    import wx
+    from bookworm import config
+    from bookworm.config.spec import config_spec
+
+    monkeypatch.setattr(config, "config_path", lambda name: tmp_path / name)
+    monkeypatch.setattr(config, "config_spec", StringIO(config_spec.getvalue()))
+    monkeypatch.setattr(config, "conf", None)
+    config.setup_config()
+    section = config.conf["recorder_hotkeys"]
+    assert {
+        action: (section[f"{action}_mods"], section[f"{action}_key"])
+        for action in recorder_hotkeys.ACTIONS
+    } == {
+        action: (wx.MOD_CONTROL | wx.MOD_ALT | wx.MOD_WIN, f"F{index}")
+        for index, action in enumerate(recorder_hotkeys.ACTIONS, 1)
+    }
+
+    section["pause_mods"] = 0
+    section["pause_key"] = ""
+    config.save()
+    config.setup_config()
+    assert int(config.conf["recorder_hotkeys"]["pause_mods"]) == 0
+    assert config.conf["recorder_hotkeys"]["pause_key"] == ""
+
+
+def test_all_hotkeys_roll_back_on_conflict_and_save_failure(monkeypatch):
+    import pytest
+    section = {f"{a}_{f}": 0 if f == "mods" else ""
+               for a in recorder_hotkeys.ACTIONS for f in ("mods", "key")}
+    monkeypatch.setattr(recorder_hotkeys.config, "conf", {"recorder_hotkeys": section})
+    monkeypatch.setattr(recorder_hotkeys.config, "save", lambda: None)
+    frame = HotkeyFrame()
+    manager = recorder_hotkeys.RecorderHotkeys(frame)
+    old = {a: (11, f"F{i + 1}") for i, a in enumerate(recorder_hotkeys.ACTIONS)}
+    manager.apply_all(old)
+    before = section.copy(), frame.registered.copy()
+    proposed = {a: (11, f"F{i + 5}") for i, a in enumerate(recorder_hotkeys.ACTIONS)}
+    frame.blocked.add(recorder_hotkeys.key_code("F8"))
+    with pytest.raises(ValueError, match="占用"):
+        manager.apply_all(proposed)
+    assert (section, frame.registered) == before
+    assert manager.current == old
+    frame.blocked.clear()
+    def fail_save():
+        raise OSError("disk full")
+    monkeypatch.setattr(recorder_hotkeys.config, "save", fail_save)
+    with pytest.raises(OSError, match="disk full"):
+        manager.apply_all(proposed)
+    assert (section, frame.registered) == before
+    assert manager.current == old
+    manager.close()
+
+
+def test_startup_conflict_keeps_saved_hotkey_visible(monkeypatch):
+    section = {f"{a}_{f}": 0 if f == "mods" else ""
+               for a in recorder_hotkeys.ACTIONS for f in ("mods", "key")}
+    section.update(start_mods=11, start_key="F1")
+    monkeypatch.setattr(recorder_hotkeys.config, "conf", {"recorder_hotkeys": section})
+    frame = HotkeyFrame()
+    frame.blocked.add(recorder_hotkeys.key_code("F1"))
+    manager = recorder_hotkeys.RecorderHotkeys(frame)
+    assert manager.current['start'] == (11, 'F1')
+    assert manager.startup_errors
+    assert not manager.registered
+    manager.close()
 
 
 def test_suggested_path_avoids_locale_encoding_of_chinese(tmp_path, monkeypatch):
@@ -158,7 +437,7 @@ def test_global_hotkey_conflicts_roll_back_previous_binding(monkeypatch):
     manager.apply("start", (wx.MOD_CONTROL | wx.MOD_ALT, "R"))
     old = frame.registered.copy()
     import pytest
-    with pytest.raises(ValueError, match="另一个录音操作"):
+    with pytest.raises(ValueError, match="另一个操作"):
         manager.apply("pause", (wx.MOD_CONTROL | wx.MOD_ALT, "R"))
     with pytest.raises(ValueError, match="其他功能"):
         manager.apply("pause", (wx.MOD_CONTROL, "R"))
@@ -175,6 +454,49 @@ def test_global_hotkey_conflicts_roll_back_previous_binding(monkeypatch):
         manager.apply("pause", (wx.MOD_CONTROL | wx.MOD_ALT, "P"))
     assert frame.registered == old
     assert section["pause_key"] == ""
+    manager.close()
+
+
+def test_recorder_hotkey_ids_and_event_dispatch(monkeypatch):
+    from types import SimpleNamespace
+
+    import wx
+
+    section = {f"{action}_{field}": 0 if field == "mods" else ""
+               for action in recorder_hotkeys.ACTIONS for field in ("mods", "key")}
+    monkeypatch.setattr(recorder_hotkeys.config, "conf", {"recorder_hotkeys": section})
+    monkeypatch.setattr(recorder_hotkeys.config, "save", lambda: None)
+
+    class Frame:
+        def __init__(self):
+            self.handlers = {}
+            self.registered = {}
+
+        def Bind(self, _event_type, handler, id):
+            self.handlers[id] = handler
+
+        def Unbind(self, _event_type, handler, id):
+            self.handlers.pop(id)
+
+        def RegisterHotKey(self, hotkey_id, mods, key):
+            self.registered[hotkey_id] = (mods, key)
+            return True
+
+        def UnregisterHotKey(self, hotkey_id):
+            self.registered.pop(hotkey_id)
+
+    frame = Frame()
+    manager = recorder_hotkeys.RecorderHotkeys(frame)
+    assert len(set(manager.ids.values())) == len(recorder_hotkeys.ACTIONS)
+    assert all(0 <= hotkey_id <= 0xBFFF for hotkey_id in manager.ids.values())
+    dispatched = []
+    monkeypatch.setattr(manager, "_dispatch_action", dispatched.append)
+    for action, key in zip(recorder_hotkeys.ACTIONS, "RPCS"):
+        manager.apply(action, (wx.MOD_CONTROL | wx.MOD_ALT, key))
+        hotkey_id = manager.ids[action]
+        assert frame.registered[hotkey_id][1] == ord(key)
+        frame.handlers[hotkey_id](SimpleNamespace(GetId=lambda id=hotkey_id: id))
+    assert dispatched == list(recorder_hotkeys.ACTIONS)
     manager.close()
 
 

@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import Event, local
+from threading import Event, Lock, local
 from typing import Callable, Iterable
 from urllib.parse import quote, urljoin, urlparse
 
@@ -948,6 +948,64 @@ def make_chapter_filename(index: int, title: str, width: int) -> str:
     return f"{index:0{width}d}_{safe_folder_name(title)}.txt"
 
 
+def has_readable_chapters(result: SearchResult, *, cancel_event: Event | None = None,
+                          engine: BookSourceEngine | None = None) -> bool:
+    """Check the first, middle and latest chapters before listing a book."""
+    if cancel_event and cancel_event.is_set():
+        raise BookDownloadCancelled("搜索已取消。")
+    created_engine = engine is None
+    try:
+        engine = engine or BookSourceEngine(result.source, timeout=(4, 6), request_attempts=1)
+        _, toc_url = engine.get_book_info(result)
+        chapters = engine.get_chapters(toc_url, cancel_event=cancel_event)
+        middle = len(chapters) // 2
+        latest = next(
+            (index for index, chapter in enumerate(chapters)
+             if result.last_chapter and chapter.name.strip() == result.last_chapter.strip()),
+            len(chapters) - 1,
+        )
+        if latest in (0, middle):
+            latest = len(chapters) - 1
+        sample_indexes = dict.fromkeys((0, middle, latest))
+        samples = (chapters[index] for index in sample_indexes)
+        for chapter in samples:
+            if not engine.get_chapter_content(chapter, cancel_event=cancel_event).strip():
+                return False
+        return True
+    except BookDownloadCancelled:
+        raise
+    except (BookSourceError, ValueError, KeyError, TypeError):
+        return False
+    finally:
+        if created_engine and engine is not None:
+            engine.session.close()
+
+
+def filter_readable_results(results: Iterable[SearchResult], *,
+                            cancel_event: Event | None = None,
+                            on_result: Callable[[SearchResult], None] | None = None,
+                            query: str = "") -> list[SearchResult]:
+    readable = []
+    normalized_query = query.strip().casefold()
+    for result in results:
+        if cancel_event and cancel_event.is_set():
+            raise BookDownloadCancelled("搜索已取消。")
+        if has_readable_chapters(result, cancel_event=cancel_event) and (
+            not normalized_query or _matches_search_query(result, normalized_query)
+        ):
+            readable.append(result)
+            if on_result:
+                on_result(result)
+    return readable
+
+
+def _matches_search_query(result: SearchResult, normalized_query: str) -> bool:
+    return (
+        normalized_query in result.name.strip().casefold()
+        or normalized_query in result.author.strip().casefold()
+    )
+
+
 def search_multiple_sources(
     sources: Iterable[dict],
     keyword: str,
@@ -959,7 +1017,9 @@ def search_multiple_sources(
     batch_size: int = 8,
     max_workers: int = 6,
     minimum_exact_sources: int = 3,
+    minimum_results: int = 1,
     max_extra_batches: int = 3,
+    verify_readable: bool = False,
 ) -> list[SearchResult]:
     """Search in batches and retain alternate sources for an exact title."""
 
@@ -973,6 +1033,25 @@ def search_multiple_sources(
     exact_sources = set()
     first_match_batch = None
     normalized_keyword = keyword.strip().casefold()
+    seen_lock = Lock()
+
+    def record_result(result: SearchResult) -> bool:
+        identity = (
+            result.name.replace("\n", "").strip().casefold(),
+            result.author.strip().casefold(),
+            result.source_name.strip().casefold(),
+            result.book_url,
+        )
+        with seen_lock:
+            if identity in seen:
+                return False
+            seen.add(identity)
+            found.append(result)
+            if identity[0] == normalized_keyword:
+                exact_sources.add(identity[2])
+        if on_results:
+            on_results([result])
+        return True
 
     def search_source(source: dict):
         if cancel_event and cancel_event.is_set():
@@ -985,30 +1064,51 @@ def search_multiple_sources(
                 if result.name.replace("\n", "").strip().casefold()
                 == normalized_keyword
             ]
-            return exact or results
+            selected = [
+                result for result in results
+                if _matches_search_query(result, normalized_keyword)
+            ] or results
+            matched = (
+                filter_readable_results(
+                    selected, cancel_event=cancel_event, query=keyword,
+                    on_result=record_result,
+                )
+                if verify_readable
+                else [
+                    result for result in selected
+                    if _matches_search_query(result, normalized_keyword)
+                ]
+            )
+            return matched, bool(matched) or bool(exact), bool(exact)
+        except BookDownloadCancelled:
+            raise
         except BookSourceError:
-            return []
+            return [], False, False
 
     if candidates and candidates[0].get("bookSourceUrl") == "https://www.qimao.com":
         preferred = candidates.pop(0)
-        preferred_results = [
-            result for result in search_source(preferred)
-            if result.name.replace("\n", "").strip().casefold() == normalized_keyword
-        ]
+        preferred_found, _, preferred_had_exact = search_source(preferred)
+        preferred_results = preferred_found
         completed += 1
         if preferred_results:
-            if on_results:
-                on_results(preferred_results)
+            first_match_batch = 0
+            if not verify_readable:
+                for result in preferred_results:
+                    record_result(result)
             if progress:
                 progress(completed, total, len(preferred_results), preferred["bookSourceName"])
-            return preferred_results
-        if progress:
+            if minimum_results == 1 and len(found) >= minimum_results:
+                return preferred_results
+        elif progress:
             progress(completed, total, 0, preferred["bookSourceName"])
+        if preferred_had_exact:
+            first_match_batch = 0
 
     for batch_index, offset in enumerate(range(0, total, batch_size)):
         if cancel_event and cancel_event.is_set():
             raise BookDownloadCancelled("搜索已取消。")
         batch = candidates[offset : offset + batch_size]
+        matched_in_batch = False
         with ThreadPoolExecutor(
             max_workers=min(max_workers, len(batch)),
             thread_name_prefix="book-source-probe",
@@ -1018,28 +1118,15 @@ def search_multiple_sources(
                 source = future_sources[future]
                 completed += 1
                 try:
-                    results = future.result()
+                    results, had_candidates, _ = future.result()
                 except BookDownloadCancelled:
                     raise
                 except Exception:
-                    results = []
-                new_results = []
-                for result in results:
-                    identity = (
-                        result.name.replace("\n", "").strip().casefold(),
-                        result.author.strip().casefold(),
-                        result.source_name.strip().casefold(),
-                        result.book_url,
-                    )
-                    if identity in seen:
-                        continue
-                    seen.add(identity)
-                    found.append(result)
-                    new_results.append(result)
-                    if identity[0] == normalized_keyword:
-                        exact_sources.add(identity[2])
-                if new_results and on_results:
-                    on_results(new_results)
+                    results, had_candidates = [], False
+                matched_in_batch = matched_in_batch or had_candidates
+                if not verify_readable:
+                    for result in results:
+                        record_result(result)
                 if progress:
                     progress(
                         completed,
@@ -1047,9 +1134,9 @@ def search_multiple_sources(
                         len(found),
                         str(source.get("bookSourceName") or "未命名书源"),
                     )
-        if found and first_match_batch is None:
+        if matched_in_batch and first_match_batch is None:
             first_match_batch = batch_index
-        if len(exact_sources) >= minimum_exact_sources:
+        if len(exact_sources) >= minimum_exact_sources and len(found) >= minimum_results:
             break
         if (
             first_match_batch is not None
@@ -1058,6 +1145,7 @@ def search_multiple_sources(
             break
     found.sort(
         key=lambda result: (
+            result.source.get("bookSourceUrl") != "https://www.qimao.com",
             result.name.strip().casefold() != normalized_keyword,
             len(result.name),
             result.name,
