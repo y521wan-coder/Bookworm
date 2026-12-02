@@ -7,7 +7,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 from pywinauto import Desktop
@@ -78,34 +77,22 @@ def main() -> None:
             "当前文件",
             "当前进度摘要",
             "整体进度",
-            "检查软件更新",
-            "检查下载核心更新",
             "退出",
             "状态和日志",
             "喜欢这个作品",
         ):
             assert expected in names, (expected, names)
-        for removed in ("链接下载", "视频号捕获", "启动视频号捕获"):
+        for removed in (
+            "链接下载",
+            "视频号捕获",
+            "启动视频号捕获",
+            "检查软件更新",
+            "检查下载核心更新",
+        ):
             assert removed not in names, (removed, names)
         assert "回退下载核心" not in names, names
         assert not window.descendants(class_name="SysTabControl32")
         assert not window.child_window(title="取消任务", class_name="Button").is_enabled()
-
-        software_button = window.child_window(
-            title="检查软件更新",
-            class_name="Button",
-        )
-        time.sleep(2.2)
-        software_button.wait("enabled", timeout=30)
-        software_button.set_focus()
-        software_button.click()
-        software_dialog = Desktop(backend="win32").window(
-            title="软件更新检查失败",
-            process=process.pid,
-        )
-        software_dialog.wait("visible", timeout=10)
-        software_dialog.child_window(class_name="Button").click()
-        software_dialog.wait_not("exists", timeout=10)
 
         uia_windows = Desktop(backend="uia").windows(process=process.pid)
         uia_window = next(

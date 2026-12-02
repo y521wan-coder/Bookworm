@@ -13,8 +13,16 @@ from bookworm.recorder import RecorderSession, input_devices, suggested_path
 from bookworm.recorder_hotkeys import ACTIONS, ACTION_LABELS, hotkey_name
 
 
+MODE_VALUES = ("mic", "system")
+
+
+def normalize_mode(value):
+    """Keep old configs loadable after browser-tab recording was removed."""
+    return value if value in MODE_VALUES else "mic"
+
+
 class RecorderWindow(wx.Frame):
-    MODES = ("麦克风录音", "电脑全部声音内录", "指定浏览器标签页内录")
+    MODES = ("麦克风录音", "电脑全部声音内录")
     CUE_SETTLE_SECONDS = 0.3
 
     def __init__(self, parent):
@@ -22,10 +30,14 @@ class RecorderWindow(wx.Frame):
         self.session = None
         self.devices = []
         self.settings = config.conf["recorder"]
+        saved_mode = normalize_mode(self.settings["mode"])
+        if self.settings["mode"] != saved_mode:
+            self.settings["mode"] = saved_mode
+            config.save()
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
         self.mode = wx.RadioBox(panel, label="录音来源", choices=self.MODES)
-        self.mode.SetSelection(("mic", "system", "tab").index(self.settings["mode"]))
+        self.mode.SetSelection(MODE_VALUES.index(saved_mode))
         layout.Add(self.mode, 0, wx.EXPAND | wx.ALL, 8)
         layout.Add(wx.StaticText(panel, label="录音设备"), 0, wx.LEFT, 8)
         self.device = wx.Choice(panel)
@@ -44,13 +56,13 @@ class RecorderWindow(wx.Frame):
         layout.Add(path_row, 0, wx.EXPAND | wx.ALL, 8)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         self.start_button = wx.Button(panel, label="开始录音")
+        self.start_button.Hide()
         self.pause_button = wx.Button(panel, label="暂停录音")
         self.resume_button = wx.Button(panel, label="继续录音")
         self.stop_button = wx.Button(panel, label="停止并保存")
         self.pause_button.Disable()
         self.resume_button.Disable()
         self.stop_button.Disable()
-        buttons.Add(self.start_button, 0, wx.RIGHT, 8)
         buttons.Add(self.pause_button, 0, wx.RIGHT, 8)
         buttons.Add(self.resume_button, 0, wx.RIGHT, 8)
         buttons.Add(self.stop_button)
@@ -87,21 +99,19 @@ class RecorderWindow(wx.Frame):
             event.Skip()
 
     def _mode_changed(self, _event):
-        mode = ("mic", "system", "tab")[self.mode.GetSelection()]
+        mode = MODE_VALUES[self.mode.GetSelection()]
         try:
-            self.devices = [] if mode == "tab" else input_devices(mode)
+            self.devices = input_devices(mode)
         except Exception as exc:
             self.devices = []
             self.status.SetLabel("读取录音设备失败：" + str(exc))
         self.device.SetItems([d.name for d in self.devices])
-        self.device.Enable(mode != "tab")
+        self.device.Enable()
         if self.devices:
             selected = next((i for i, device in enumerate(self.devices)
                              if device.id == self.settings["device_id"]), 0)
             self.device.SetSelection(selected)
-        if mode == "tab":
-            self.status.SetLabel("开始后请在 Chrome 中选择标签页并分享音频。")
-        elif not self.devices:
+        if not self.devices:
             self.status.SetLabel("没有可用的录音设备。")
         else:
             self.status.SetLabel("未开始录音")
@@ -109,7 +119,7 @@ class RecorderWindow(wx.Frame):
             self._save_settings(None)
 
     def _save_settings(self, _event):
-        self.settings["mode"] = ("mic", "system", "tab")[self.mode.GetSelection()]
+        self.settings["mode"] = MODE_VALUES[self.mode.GetSelection()]
         index = self.device.GetSelection()
         self.settings["device_id"] = self.devices[index].id if index != wx.NOT_FOUND else ""
         self.settings["duration_minutes"] = self.duration.GetValue()
@@ -140,9 +150,9 @@ class RecorderWindow(wx.Frame):
     def _start(self, _event):
         if self.session and not self.session.done_event.is_set():
             return
-        mode = ("mic", "system", "tab")[self.mode.GetSelection()]
+        mode = MODE_VALUES[self.mode.GetSelection()]
         index = self.device.GetSelection()
-        if mode != "tab" and index == wx.NOT_FOUND:
+        if index == wx.NOT_FOUND:
             play_cue("task_failure")
             wx.MessageBox("没有选中可用的录音设备。", "飞船工具箱录音机", wx.OK | wx.ICON_ERROR, self)
             return
@@ -150,7 +160,7 @@ class RecorderWindow(wx.Frame):
             self._save_settings(None)
             self.session = RecorderSession(
                 mode, self.path.GetValue(), self.duration.GetValue(),
-                self.devices[index].id if mode != "tab" else None,
+                self.devices[index].id,
                 on_update=lambda state, message: wx.CallAfter(self._update, state, message),
             )
             play_cue("recording_start", wait=True)
@@ -198,9 +208,8 @@ class RecorderWindow(wx.Frame):
     def _tick(self, _event):
         if self.session and self.session.started is not None and not self.session.done_event.is_set() and not self.session.stop_event.is_set():
             seconds = int(self.session.active_elapsed())
-            if self.session.mode != "tab" or self.session._browser_ready:
-                if not self.session.paused:
-                    self.status.SetLabel(f"录音中，已录制 {seconds // 60} 分 {seconds % 60} 秒")
+            if not self.session.paused:
+                self.status.SetLabel(f"录音中，已录制 {seconds // 60} 分 {seconds % 60} 秒")
 
     def _update(self, state, message):
         if self.IsBeingDeleted():

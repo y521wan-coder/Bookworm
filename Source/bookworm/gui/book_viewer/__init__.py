@@ -415,17 +415,14 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
     def _on_home_key_up(self, event):
         if event.GetKeyCode() == wx.WXK_ALT and self._home_alt_pressed:
             self._home_alt_pressed = False
-            wx.CallAfter(self._show_home_update_menu)
+            wx.CallAfter(self._show_home_alt_menu)
             return
         event.Skip()
 
-    def _show_home_update_menu(self):
+    def _show_home_alt_menu(self):
         if not self.homeList.IsShownOnScreen():
             return
         menu = wx.Menu()
-        item = menu.Append(wx.ID_ANY, "检查更新")
-        item.Enable(self.fileMenu.IsEnabled(self.fileMenu.check_updates_id))
-        menu.Bind(wx.EVT_MENU, self.fileMenu.onCheckUpdates, item)
         guide = menu.Append(wx.ID_ANY, "软件使用说明")
         menu.Bind(wx.EVT_MENU, self._show_user_guide, guide)
         sounds_item = menu.Append(wx.ID_ANY, "音效文件导入修改")

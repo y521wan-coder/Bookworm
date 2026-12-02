@@ -19,6 +19,10 @@ public sealed class WinFormsAccessibilityBaselineTests
             Assert.AreEqual(AutoScaleMode.Dpi, form.AutoScaleMode);
             Assert.IsTrue(form.KeyPreview);
 
+            Assert.IsFalse(AllMenuItems(form.MainMenuStrip!).Any(item =>
+                (item.Text ?? string.Empty).Contains("软件更新", StringComparison.Ordinal) ||
+                (item.Text ?? string.Empty).Contains("下载核心更新", StringComparison.Ordinal)));
+
             var xiaoeMenuItem = AllMenuItems(form.MainMenuStrip!)
                 .Single(item => (item.Text ?? string.Empty).Contains(
                     "微信当前小鹅通已购课程",

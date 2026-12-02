@@ -10,7 +10,7 @@ from bookworm import feedback_sounds
 
 
 def test_approved_cues_are_short_pcm_wav_files():
-    assert len(feedback_sounds.CUES) == 22
+    assert len(feedback_sounds.CUES) == 20
     for name in feedback_sounds.CUES:
         with wave.open(str(feedback_sounds.default_path(name)), "rb") as sound:
             assert sound.getcomptype() == "NONE"
@@ -38,8 +38,12 @@ def test_catalog_covers_all_shipped_reading_and_feedback_sounds():
     assert set(feedback_sounds.READING_CUES) == {
         p.stem for p in feedback_sounds.app_path("resources", "soundfiles").glob("*.wav")
     }
-    assert set(feedback_sounds.CUES.values()) == {
+    shipped = {
         p.name for p in feedback_sounds.app_path("resources", "feedback").glob("*.wav")
+    }
+    assert set(feedback_sounds.CUES.values()) == shipped - {
+        "18_发现新版本.wav",
+        "19_软件更新完成.wav",
     }
     assert all(feedback_sounds.default_path(name).is_file() for name in feedback_sounds.CUE_LABELS)
 

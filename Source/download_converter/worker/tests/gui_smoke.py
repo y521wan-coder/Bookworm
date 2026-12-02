@@ -67,8 +67,6 @@ def main() -> None:
         "开始下载",
         "选择下载文件夹(&D)",
         "打开下载文件夹(&O)",
-        "检查软件更新",
-        "检查下载核心更新",
         "品质和格式",
         "默认最高品质下载",
         "退出",
@@ -77,18 +75,21 @@ def main() -> None:
         "喜欢这个作品",
     ):
         assert expected in names, (expected, names)
-    for removed in ("链接下载", "视频号捕获", "启动视频号捕获"):
+    for removed in (
+        "链接下载",
+        "视频号捕获",
+        "启动视频号捕获",
+        "检查软件更新",
+        "检查下载核心更新",
+    ):
         assert removed not in names, (removed, names)
     assert "回退下载核心" not in names, names
     assert not window.descendants(class_name="SysTabControl32")
     edit_controls = window.descendants(class_name="Edit")
     assert edit_controls, names
     edit_controls[0].set_focus()
-    window.child_window(
-        title="检查软件更新",
-        class_name="Button",
-    ).wait("enabled", timeout=45)
     exit_button = window.child_window(title="退出", class_name="Button")
+    exit_button.wait("enabled", timeout=45)
     handle = window.wrapper_object().handle
     # Post a button click directly; physical click_input can land on Codex when
     # Windows refuses to foreground the freshly spawned one-file executable.

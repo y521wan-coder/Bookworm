@@ -25,9 +25,6 @@ TESTS = (
     ROOT / "tests" / "douyin_login_smoke.py",
     ROOT / "tests" / "douyin_playlet_smoke.py",
     ROOT / "tests" / "douyin_downloader_smoke.py",
-    ROOT / "tests" / "gui_update_prompt_smoke.py",
-    ROOT / "tests" / "software_update_smoke.py",
-    ROOT / "tests" / "core_transaction_smoke.py",
     ROOT / "tests" / "worker_protocol_smoke.py",
     ROOT / "tests" / "direct_link_smoke.py",
     ROOT / "tests" / "xiaoe_wechat_capture_smoke.py",
@@ -41,8 +38,6 @@ def run() -> int:
     environment = os.environ.copy()
     environment.update(
         {
-            "FEICHUAN_AUTO_UPDATE_CORE": "0",
-            "FEICHUAN_SOFTWARE_UPDATE_ENDPOINT": "",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
     )

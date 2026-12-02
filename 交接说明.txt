@@ -13,7 +13,7 @@ Python 全量回归 444 项通过，63 项警告。下载工具 .NET 77 项通�
 
 三、测试入口和现有绿色版
 桌面“飞船工具箱（源码测试版）.lnk”指向 Source\.venv\Scripts\pythonw.exe，参数 Source\run_source_test.pyw，工作目录 Source。直接运行当前源码，配置与数据在 Source\.appdata；启动日志在 .appdata\logs\source_startup.log。改源码后退出并重新打开该快捷方式即可试用。用户已确认该入口能打开并已试过电子书搜索。
-蓝奏云已整合到源码测试版，入口在首页“下载工具”下一项。按回车启动独立的 WPF 窗口。组件源码在 Source\lanzou_cloud\LanzouAccessibleClient.App，运行文件在 Source\lanzou_cloud\publish。首次使用需登录，登录状态加密存放在 Source\.appdata\lanzou_cloud\settings。工具箱版通过工具箱统一更新。经用户明确确认，D:\LanzouAccessibleClient 已彻底删除，工具箱运行文件和登录配置目录已核对仍在。可在 Source 执行 .\scripts\build_lanzou_cloud.ps1 -DotNetPath 'C:\Program Files\dotnet\dotnet.exe' 重建运行组件，系统 x64 .NET 10 SDK 已通过编译验证。真实账号传输及读屏操作由用户试用。
+蓝奏云已整合到源码测试版，入口在首页“下载工具”下一项。按回车启动独立的 WPF 窗口。组件源码在 Source\lanzou_cloud\LanzouAccessibleClient.App，运行文件在 Source\lanzou_cloud\publish。首次使用需登录，登录状态加密存放在 Source\.appdata\lanzou_cloud\settings。蓝奏云随工具箱构建维护，当前不提供在线更新。经用户明确确认，D:\LanzouAccessibleClient 已彻底删除，工具箱运行文件和登录配置目录已核对仍在。可在 Source 执行 .\scripts\build_lanzou_cloud.ps1 -DotNetPath 'C:\Program Files\dotnet\dotnet.exe' 重建运行组件，系统 x64 .NET 10 SDK 已通过编译验证。真实账号传输及读屏操作由用户试用。
 源码测试版已加入 Windows 单实例保护。再次打开快捷方式会提示“飞船工具箱已在运行”，Alt+F4 隐藏到通知区域时仍持有锁。要让已运行的旧进程加载改动，请在首页或托盘选择“退出”再重开。已有窗口时，关联文件的打开请求会转交给该窗口。两个独立进程的互斥、退出后重开和文件转交测试通过。试用源码整体回归 415 passed、62 warnings。蓝奏云与单实例保护已纳入 2026.2.13 正式版。
 首页 Alt 菜单的“音效文件导入修改”支持逐项试听、替换及恢复默认。个人音效位于当前数据目录的 custom_sounds，源码测试版使用 Source\.appdata\custom_sounds；须随用户数据保留。
 固定绿色版仍在 Source\scripts\builder\dist\x64\Bookworm，版本 2026.2.10；Bookworm.exe SHA-256 2CB7394B5912829A48B9EFB5A2DFF256E5E9459BABE636C56F2235E36425668E。本轮未替换。其 _internal\user-config 与 Source\.appdata 分开；两个版本的全局热键可能冲突，试用时先退出另一版本。绿色版必须保留 EXE 与整个 _internal，若日后明确要求更新，先备份并逐文件哈希恢复运行时用户数据。
@@ -39,6 +39,18 @@ DeepSeek 搜索：输入框支持长文，回车发送，Shift+回车换行。Ct
 播放器和线路校验现接受 HTTP、HTTPS、RTP、UDP、RTSP、RTMP、RTMPS、SRT，拒绝本地文件及 VLC 内部协议。YueChan 清单 96 个 RTP 组播频道，本机抽测三台未收到组播包；相同频道的组播线路列在已验证网络线路之后作为备线，其实际可用性取决于用户网络。
 电台列表收听中按空格可停止直播，停止时无播报和文字提示。再按空格重新连接同一台。停止播放按钮结束本次收听。空格改动前全量 Python 回归 442 passed、63 warnings；改动后收音机、音乐、导航定向测试 65 passed、6 warnings。真实网络、键盘及读屏效果待桌面源码测试版试用。
 
+2026-12-03 录音机精简与在线更新移除（源码试用）
+
+按用户要求，录音机录音来源只保留“麦克风录音”和“电脑全部声音内录”，已删除“指定浏览器标签页内录”的单选控件、浏览器页面、localhost 接收服务及相关录音代码。旧配置若保存为 tab，打开录音机时自动回退并保存为麦克风模式。
+
+录音机界面不显示“开始录音”按钮；开始、暂停、继续、停止并保存仍使用设置好的全局快捷键。暂停、继续和停止按钮继续保留。实际开始流程仍执行开始提示音、采集和 MP3 保存。
+
+主工具箱已删除 update_client、首页 Alt 的“检查更新”、阅读器“检查更新”菜单和更新音效入口。下载工具已删除“更新”菜单、检查软件更新和检查下载核心更新控件；工作进程不再接受 core_update.check 或 software_update.check。使用说明已同步为无在线更新功能。
+
+定向 Python 回归 26 passed、7 warnings；全量 Python 回归 442 passed、63 warnings；下载工具 .NET 回归 77 passed。已重建下载工具工作进程和 .NET 程序，在独立目录 Build_Tools\installer_2026_2_13_latest_20261203 完成主程序冻结和安装包封装。
+
+本轮安装包位于 D:\飞船工具箱-Setup-2026.2.13.exe，478350371 字节，SHA-256 E25AA66DD4F470FF1E530EAF54D30F995EED3074D442D5F35205FDA9B357CCCE，Windows 文件版本 2026.2.13，产品名称飞船工具箱。独立冻结目录 dist\Bookworm 含 5041 个文件，Bookworm.exe 为 25493280 字节，SHA-256 32CBC49C92EC290437C94CCFF75DD2DCD8B4502A6349083FA8AE0BA50B6CFBD5。7-Zip 完整性检查通过，共 5047 个文件；提取的 Bookworm.exe、使用说明、电视伴音清单、下载工具 EXE 和工作进程均与冻结目录哈希一致。安装包使用调用者权限启动，再由安装器请求管理员授权。固定绿色版、服务器和用户数据均未改动。
+
 四、维护约束
-飞船工具箱启动时不自动开微信助手或下载工具；前者按需监听、后者任务不随主程序退出。录音保留麦克风、系统回环、Chrome 标签页三种模式，暂停不计时，停止后保存 MP3 和反馈音。Alt+F4 只隐藏，真正退出才释放热键及结束自启的微信助手。阅读、朗读、书源、音乐、论坛和 AI 既有兼容行为见源码测试及使用说明；AI 密钥和论坛密码只存 Windows 凭据管理器，绝不写入仓库、日志或包。
-不得提交 Build_Tools、private、Config、Logs、Original_Source、Test_Data、Voice_Library、.venv、build/dist、.appdata、user-config、用户书籍/录音、下载媒体、配置、Cookie、密钥或 SSH 私钥。构建与发布前先看 git status，逐项指定暂存，绝不 git add -A。常用回归命令：在 Source 执行 .\.venv\Scripts\python.exe -m pytest tests -q。若以后发布安装包，先全量回归、独立冻结目录和依赖核对，再检查 NSIS 包及提取的 EXE 哈希；服务器只在用户重新明确授权时更新。当前服务端已兼容“飞船工具箱-Setup-版本号.exe”和旧品牌文件名；下载工具发布目录的 logs 会在构建脚本末尾删除，不得进入安装包。
+飞船工具箱启动时不自动开微信助手或下载工具；前者按需监听、后者任务不随主程序退出。录音只保留麦克风和系统回环两种模式，界面不显示开始录音按钮，暂停不计时，停止后保存 MP3 和反馈音。Alt+F4 只隐藏，真正退出才释放热键及结束自启的微信助手。软件当前及以后不提供在线更新功能，不恢复主程序或下载工具的更新入口、更新命令和更新服务调用。阅读、朗读、书源、音乐、论坛和 AI 既有兼容行为见源码测试及使用说明；AI 密钥和论坛密码只存 Windows 凭据管理器，绝不写入仓库、日志或包。
+不得提交 Build_Tools、private、Config、Logs、Original_Source、Test_Data、Voice_Library、.venv、build/dist、.appdata、user-config、用户书籍/录音、下载媒体、配置、Cookie、密钥或 SSH 私钥。构建与发布前先看 git status，逐项指定暂存，绝不 git add -A。常用回归命令：在 Source 执行 .\.venv\Scripts\python.exe -m pytest tests -q。若以后发布安装包，先全量回归、独立冻结目录和依赖核对，再检查 NSIS 包及提取的 EXE 哈希；不得添加在线更新能力。下载工具发布目录的 logs 会在构建脚本末尾删除，不得进入安装包。

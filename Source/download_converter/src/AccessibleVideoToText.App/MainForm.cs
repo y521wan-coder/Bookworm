@@ -313,17 +313,6 @@ public sealed class MainForm : Form
             outputItem
         ]);
 
-        var updateMenu = new ToolStripMenuItem("更新(&U)");
-        var softwareUpdate = new ToolStripMenuItem(
-            "手动检查软件更新(&S)",
-            null,
-            async (_, _) => await CheckSoftwareUpdateAsync());
-        var coreUpdate = new ToolStripMenuItem(
-            "手动检查下载核心更新(&C)",
-            null,
-            async (_, _) => await CheckCoreUpdateAsync());
-        updateMenu.DropDownItems.AddRange([softwareUpdate, coreUpdate]);
-
         var helpMenu = new ToolStripMenuItem("帮助(&H)");
         var keyboardHelp = new ToolStripMenuItem("键盘和云端帮助(&H)", null, (_, _) => ShowHelp())
         {
@@ -332,7 +321,7 @@ public sealed class MainForm : Form
         var donation = new ToolStripMenuItem("打赏(&D)", null, (_, _) => ShowDonation());
         helpMenu.DropDownItems.AddRange([keyboardHelp, donation]);
 
-        menu.Items.AddRange([fileMenu, actionMenu, updateMenu, helpMenu]);
+        menu.Items.AddRange([fileMenu, actionMenu, helpMenu]);
         return menu;
     }
 
@@ -1415,9 +1404,7 @@ public sealed class MainForm : Form
                 new Dictionary<string, string>
                 {
                     ["PYTHONPATH"] = Path.Combine(workerRoot, "src"),
-                    ["PYTHONDONTWRITEBYTECODE"] = "1",
-                    ["FEICHUAN_AUTO_UPDATE_CORE"] = "0",
-                    ["FEICHUAN_SOFTWARE_UPDATE_ENDPOINT"] = string.Empty
+                    ["PYTHONDONTWRITEBYTECODE"] = "1"
                 });
         }
 
@@ -1625,97 +1612,6 @@ public sealed class MainForm : Form
         catch (Exception exception)
         {
             ReportStatus($"无法清除抖音专用登录资料：{ToActionableError(exception)}", true);
-        }
-    }
-
-    private async Task CheckCoreUpdateAsync()
-    {
-        if (IsProcessing)
-        {
-            ReportStatus("任务进行中不能检查下载核心更新。", true);
-            return;
-        }
-
-        try
-        {
-            var client = await EnsureWorkerClientAsync(CancellationToken.None);
-            ReportStatus("正在手动检查下载核心 stable 更新。", false);
-            var response = await client.SendAsync(
-                "core_update.check",
-                new { install = false },
-                CancellationToken.None);
-            var message = response.Payload.GetProperty("message").GetString() ?? "检查结束。";
-            var available = response.Payload.TryGetProperty("available", out var value) && value.GetBoolean();
-            if (!available)
-            {
-                MessageBox.Show(this, message, "下载核心更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                ReportStatus(message, false);
-                return;
-            }
-
-            if (MessageBox.Show(
-                    this,
-                    message + "\r\n\r\n是否下载、校验并安装这个 stable 核心？",
-                    "确认更新下载核心",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question,
-                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-            {
-                ReportStatus("已取消下载核心更新，当前核心保持不变。", false);
-                return;
-            }
-
-            response = await client.SendAsync(
-                "core_update.check",
-                new { install = true },
-                CancellationToken.None);
-            message = response.Payload.GetProperty("message").GetString() ?? "更新结束。";
-            var updated = response.Payload.TryGetProperty("updated", out value) && value.GetBoolean();
-            MessageBox.Show(
-                this,
-                message,
-                "下载核心更新",
-                MessageBoxButtons.OK,
-                updated ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-            ReportStatus(message, !updated);
-        }
-        catch (Exception exception)
-        {
-            ReportStatus($"检查下载核心失败：{ToActionableError(exception)}", true);
-        }
-    }
-
-    private async Task CheckSoftwareUpdateAsync()
-    {
-        if (IsProcessing)
-        {
-            ReportStatus("任务进行中不能检查软件更新。", true);
-            return;
-        }
-
-        try
-        {
-            var client = await EnsureWorkerClientAsync(CancellationToken.None);
-            ReportStatus("正在手动检查软件更新。", false);
-            var response = await client.SendAsync("software_update.check", new { }, CancellationToken.None);
-            var message = response.Payload.GetProperty("message").GetString() ?? "检查结束。";
-            var notes = response.Payload.TryGetProperty("release_notes", out var notesValue)
-                ? notesValue.GetString()
-                : null;
-            var detail = string.IsNullOrWhiteSpace(notes)
-                ? message
-                : message + "\r\n\r\n" + notes;
-            MessageBox.Show(
-                this,
-                detail,
-                "软件更新",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            ReportStatus(message, false);
-        }
-        catch (Exception exception)
-        {
-            ReportStatus($"检查软件更新失败：{ToActionableError(exception)}", true);
         }
     }
 

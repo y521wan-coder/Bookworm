@@ -3,7 +3,6 @@
 import inspect
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import webbrowser
@@ -113,10 +112,6 @@ class FileMenu(BaseMenu):
         self.import_menu = wx.Menu()
         # Keep infrequently used document actions accessible in one submenu.
         self.collectionMenu = wx.Menu()
-        # File menu
-        # Translators: the label of an item in the application menubar
-        self.check_updates_id = wx.NewIdRef()
-        self.Append(self.check_updates_id, "检查更新", f"检查{app.display_name}是否有新版本")
         # Translators: the label of an item in the application menubar
         self.collectionMenu.Append(wx.ID_NEW, _("New Window...\tCtrl-N"))
         self.collectionMenu.AppendSeparator()
@@ -214,7 +209,6 @@ class FileMenu(BaseMenu):
         )
         self.view.Bind(wx.EVT_MENU, self.onClearRecentFileList, id=wx.ID_CLEAR)
         self.view.Bind(wx.EVT_MENU, self.onPreferences, id=wx.ID_PREFERENCES)
-        self.view.Bind(wx.EVT_MENU, self.onCheckUpdates, id=self.check_updates_id)
         self.view.Bind(wx.EVT_MENU, lambda e: self.view.request_exit(), id=wx.ID_EXIT)
         self.view.Bind(wx.EVT_CLOSE, lambda e: self.view.onClose(e), self.view)
         # Populate the submenues
@@ -232,62 +226,6 @@ class FileMenu(BaseMenu):
         if doc.uri.view_args.get("add_to_recents", True):
             recents_manager.add_to_recents(doc)
             self.populate_recent_file_list()
-
-    def onCheckUpdates(self, _event):
-        from bookworm import update_client
-
-        self.Enable(self.check_updates_id, False)
-
-        def worker():
-            try:
-                update = update_client.check_for_update()
-            except update_client.UpdateError as exc:
-                wx.CallAfter(self._show_update_error, str(exc))
-            else:
-                wx.CallAfter(self._offer_update, update)
-
-        threading.Thread(target=worker, name="bookworm-update-check", daemon=True).start()
-
-    def _show_update_error(self, message):
-        from bookworm.feedback_sounds import play_cue
-        play_cue("task_failure")
-        self.Enable(self.check_updates_id, True)
-        wx.MessageBox(message, "检查更新", wx.OK | wx.ICON_ERROR, self.view)
-
-    def _offer_update(self, update):
-        self.Enable(self.check_updates_id, True)
-        if update is None:
-            wx.MessageBox("当前已是最新版本。", "检查更新", wx.OK | wx.ICON_INFORMATION, self.view)
-            return
-        from bookworm.feedback_sounds import play_cue
-        play_cue("update_available")
-        if wx.MessageBox(
-            f"发现新版本 {update.version}。是否下载并安装？",
-            "检查更新", wx.YES_NO | wx.ICON_QUESTION, self.view,
-        ) != wx.YES:
-            return
-        self.Enable(self.check_updates_id, False)
-
-        def worker():
-            try:
-                installer = update_client.download_verified_installer(update)
-            except (update_client.UpdateError, OSError) as exc:
-                wx.CallAfter(self._show_update_error, str(exc))
-            else:
-                wx.CallAfter(self._install_update, installer)
-
-        threading.Thread(target=worker, name="bookworm-update-download", daemon=True).start()
-
-    def _install_update(self, installer):
-        from bookworm.feedback_sounds import play_cue
-        play_cue("update_downloaded")
-        self.Enable(self.check_updates_id, True)
-        try:
-            subprocess.Popen([str(installer)], cwd=str(installer.parent))
-        except OSError as exc:
-            self._show_update_error(f"无法启动更新安装包：{exc}")
-            return
-        self.view.request_exit()
 
     def after_unloading_book(self, sender):
         self.populate_pinned_documents_list()
@@ -1025,7 +963,7 @@ class MenubarProvider:
         self.helpMenu = HelpMenu(self, self.reader)
         self.__menus = [
             # Translators: the label of an item in the application menubar
-            (0, self.fileMenu, "检查更新"),
+            (0, self.fileMenu, "文件"),
             (2, self.fileMenu.collectionMenu, "收藏"),
             # Translators: the label of an item in the application menubar
             (5, self.searchMenu, _("&Search")),
@@ -1069,10 +1007,7 @@ class MenubarProvider:
             session = getattr(recorder_window, "session", None)
             if session and not session.done_event.is_set():
                 session.stop()
-                if session.mode == "tab" and not session._browser_ready:
-                    session._finish(RuntimeError("未选择录音标签页。"))
-                else:
-                    session.wait(45)
+                session.wait(45)
             if self._tray_icon is not None:
                 self._tray_icon.RemoveIcon()
                 self._tray_icon.Destroy()

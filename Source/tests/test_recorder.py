@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import inspect
 import math
 import sys
 import threading
 import types
-import urllib.request
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from bookworm import recorder
 from bookworm import recorder_hotkeys
@@ -51,9 +52,8 @@ def test_recorder_save_cue_waits_for_recording_to_finish(monkeypatch):
         stop_button=Mock(), _mode_changed=Mock(),
     )
     for state, message in (
-        ("waiting", "等待标签页"),
-        ("recording", "正在录制选中的浏览器标签页"),
-        ("recording", "正在录制选中的浏览器标签页"),
+        ("recording", "正在录音"),
+        ("recording", "正在录音"),
         ("paused", "录音已暂停"),
         ("recording", "录音已继续"),
         ("done", "saved.mp3"),
@@ -93,11 +93,13 @@ def test_recorder_cues_finish_before_capture_starts_or_resumes(monkeypatch):
 
     monkeypatch.setattr(recorder_gui, "RecorderSession", Session)
     control = Mock()
+    control.GetSelection.return_value = 0
     mode = Mock()
-    mode.GetSelection.return_value = 2
+    mode.GetSelection.return_value = 1
     window = SimpleNamespace(
         session=None, mode=mode,
-        device=control, duration=control, path=control, devices=[],
+        device=control, duration=control, path=control,
+        devices=[SimpleNamespace(id="system-device")],
         _save_settings=Mock(), CUE_SETTLE_SECONDS=0.3,
         start_button=control, pause_button=control, resume_button=control,
         stop_button=control, status=control,
@@ -500,44 +502,21 @@ def test_recorder_hotkey_ids_and_event_dispatch(monkeypatch):
     manager.close()
 
 
-def test_browser_audio_upload_and_finish(tmp_path, monkeypatch):
-    # Exercise the localhost receiver with WebM audio; no browser permissions are needed.
-    import subprocess
+def test_recorder_only_exposes_microphone_and_system_loopback():
+    from bookworm import recorder_gui
 
-    webm = tmp_path / "source.webm"
-    subprocess.run(
-        [str(recorder.ffmpeg_path()), "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-         "-i", "sine=frequency=440:duration=1", "-c:a", "libopus", str(webm)],
-        check=True,
-    )
-    monkeypatch.setattr(recorder.RecorderSession, "_open_browser", lambda _self, _url: None)
-    output = tmp_path / "browser.mp3"
-    session = recorder.RecorderSession("tab", output, 1)
-    session.start()
-    base = f"http://127.0.0.1:{session.server.server_address[1]}"
+    assert recorder_gui.MODE_VALUES == ("mic", "system")
+    assert recorder_gui.RecorderWindow.MODES == ("麦克风录音", "电脑全部声音内录")
+    assert recorder_gui.normalize_mode("tab") == "mic"
+    init_source = inspect.getsource(recorder_gui.RecorderWindow.__init__)
+    assert "self.start_button.Hide()" in init_source
+    assert "buttons.Add(self.start_button" not in init_source
+    recorder_source = inspect.getsource(recorder)
+    for removed_name in ("BROWSER_PAGE", "ThreadingHTTPServer", "_start_browser"):
+        assert removed_name not in recorder_source
 
-    def post(path, data=b""):
-        request = urllib.request.Request(
-            base + path, data=data, headers={"X-Recorder-Token": session.token}, method="POST"
-        )
-        with urllib.request.urlopen(request, timeout=10) as response:
-            assert response.status == 204
 
-    post("/ready")
-    def state():
-        request = urllib.request.Request(base + "/state", headers={"X-Recorder-Token": session.token})
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return response.read()
-
-    assert session.pause()
-    assert state() == b"pause"
-    assert session.resume()
-    assert state() == b"run"
-    data = webm.read_bytes()
-    for offset in range(0, len(data), 2048):
-        post("/chunk", data[offset:offset + 2048])
-    post("/finish")
-    assert session.wait(20)
-    assert session.error is None
-    assert output.read_bytes()[:3] == b"ID3"
-    assert not session.part.exists()
+def test_removed_browser_mode_is_rejected_before_capture(tmp_path):
+    session = recorder.RecorderSession("tab", tmp_path / "browser.mp3", 1)
+    with pytest.raises(ValueError, match="不支持的录音来源"):
+        session.start()

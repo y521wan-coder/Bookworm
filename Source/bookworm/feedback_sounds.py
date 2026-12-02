@@ -28,8 +28,6 @@ CUES = {
     "recording_saved": "15_录音停止保存.wav",
     "ai_answer": "16_AI回答完成.wav",
     "ai_timeout": "17_AI搜索超时.wav",
-    "update_available": "18_发现新版本.wav",
-    "update_downloaded": "19_软件更新完成.wav",
     "wechat_started": "20_微信助手已启动.wav",
     "book_sources_imported": "21_书源导入完成.wav",
     "ai_sent": "22_DeepSeek发送成功.wav",

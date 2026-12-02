@@ -13,14 +13,12 @@ import wx
 from .config import (
     APP_NAME,
     APP_ROOT,
-    AUTO_UPDATE_CORE,
     LOG_DIR,
     VERSION,
     douyin_chromium_profile_dir,
     ensure_layout,
     get_download_dir,
     get_quality_mode,
-    format_bytes,
     mark_usage_guide_seen,
     QUALITY_MODE_ASK_EACH_TIME,
     QUALITY_MODE_BEST,
@@ -37,7 +35,7 @@ from .coordinator import (
     PreparedScan,
     normalize_confirmation_choice,
 )
-from .core_updater import CoreUpdateResult, CoreUpdater
+from .core_updater import CoreUpdater
 from .downloader import DownloadResult, Downloader, UrlInspection
 from .douyin_session import DouyinSessionProvider
 from .logging_utils import get_logger
@@ -56,12 +54,6 @@ from .quality import (
     QualityPreference,
     choices_from_media_descriptors,
     preference_label,
-)
-from .software_updater import (
-    SoftwareUpdateResult,
-    check_software_update,
-    download_update_installer,
-    launch_update_installer,
 )
 
 
@@ -465,10 +457,6 @@ class MainFrame(wx.Frame):
         self.logger = get_logger(LOG_DIR)
         self._busy = False
         self._closing = False
-        self._core_checking = False
-        self._core_installing = False
-        self._software_checking = False
-        self._software_update_blocks_ui = False
         self._prepared_scan: PreparedScan | None = None
         self._last_event_message = ""
         self._task_started_at: float | None = None
@@ -492,18 +480,12 @@ class MainFrame(wx.Frame):
         self.cancel_button.SetName("取消任务按钮")
         self.open_button = wx.Button(panel, label="打开下载文件夹(&O)")
         self.open_button.SetName("打开下载文件夹按钮")
-        self.software_button = wx.Button(panel, label="检查软件更新")
-        self.software_button.SetName("检查软件更新按钮")
-        self.core_button = wx.Button(panel, label="检查下载核心更新")
-        self.core_button.SetName("检查下载核心更新按钮")
         self.exit_button = wx.Button(panel, label="退出")
         self.exit_button.SetName("退出按钮")
         for button in (
             self.start_button,
             self.cancel_button,
             self.open_button,
-            self.software_button,
-            self.core_button,
             self.exit_button,
         ):
             buttons.Add(button, 0, wx.RIGHT, 8)
@@ -587,8 +569,6 @@ class MainFrame(wx.Frame):
         self.start_button.Bind(wx.EVT_BUTTON, self._on_start)
         self.cancel_button.Bind(wx.EVT_BUTTON, self._on_cancel)
         self.open_button.Bind(wx.EVT_BUTTON, self._on_open_drive)
-        self.software_button.Bind(wx.EVT_BUTTON, self._on_software_update)
-        self.core_button.Bind(wx.EVT_BUTTON, self._on_core_update)
         self.clear_douyin_login_button.Bind(
             wx.EVT_BUTTON,
             self._on_clear_douyin_login,
@@ -604,7 +584,6 @@ class MainFrame(wx.Frame):
         self._append("飞船下载工具已启动。")
         self._append(f"下载目标：{get_download_dir()}")
         self._append(f"下载核心：{self._core_version_text()}")
-        self._append("软件与下载核心更新均为手动检查，打开软件不会自动检查更新。")
         self._refresh_controls()
         wx.CallAfter(self._show_usage_guide_if_needed)
         wx.CallAfter(self._focus_link_input)
@@ -750,13 +729,10 @@ class MainFrame(wx.Frame):
         self._refresh_controls()
 
     def _refresh_controls(self) -> None:
-        workflow_locked = self._busy or self._software_update_blocks_ui
-        start_locked = workflow_locked or self._core_installing
-        self.start_button.Enable(not start_locked)
+        workflow_locked = self._busy
+        self.start_button.Enable(not workflow_locked)
         self.cancel_button.Enable(self._busy)
         self.open_button.Enable(not workflow_locked)
-        self.software_button.Enable(not workflow_locked)
-        self.core_button.Enable(not workflow_locked and not self._core_checking)
         self.link_ctrl.Enable(not workflow_locked)
         self.douyin_login_checkbox.Enable(not workflow_locked)
         self.clear_douyin_login_button.Enable(not workflow_locked)
@@ -879,7 +855,7 @@ class MainFrame(wx.Frame):
         return True
 
     def _on_start(self, _event: wx.Event) -> None:
-        if self._busy or self._core_installing or self._software_checking:
+        if self._busy:
             return
         text = self.link_ctrl.GetValue().strip()
         if not text:
@@ -1250,228 +1226,6 @@ class MainFrame(wx.Frame):
         finally:
             dialog.Destroy()
 
-    def _on_software_update(self, _event: wx.Event) -> None:
-        if self._software_checking or self._busy:
-            return
-        self._start_software_update_check(manual=True)
-
-    def _startup_software_update_check(self) -> None:
-        if self._closing or self._busy or self._software_checking:
-            return
-        self._start_software_update_check(manual=False)
-
-    def _start_software_update_check(self, *, manual: bool) -> None:
-        self._software_checking = True
-        self._software_update_blocks_ui = manual
-        self._refresh_controls()
-        self._append("正在检查软件更新……")
-        threading.Thread(
-            target=self._software_update_worker,
-            args=(manual,),
-            daemon=True,
-        ).start()
-
-    def _software_update_worker(self, manual: bool) -> None:
-        try:
-            result = check_software_update()
-        except Exception as exc:
-            result = SoftwareUpdateResult(
-                ok=False,
-                available=False,
-                message=f"检查软件更新失败：{self._safe_message(str(exc))}",
-            )
-        wx.CallAfter(self._software_update_checked, result, manual)
-
-    def _software_update_checked(
-        self,
-        result: SoftwareUpdateResult,
-        manual: bool,
-    ) -> None:
-        if self._closing:
-            self._software_checking = False
-            self._software_update_blocks_ui = False
-            return
-        self._append(result.message)
-        if not result.available:
-            self._software_checking = False
-            self._software_update_blocks_ui = False
-            self._refresh_controls()
-            if manual:
-                self.SetStatusText(result.message)
-                wx.MessageBox(
-                    result.message,
-                    "软件更新检查" if result.ok else "软件更新检查失败",
-                    wx.OK | (wx.ICON_INFORMATION if result.ok else wx.ICON_ERROR),
-                    self,
-                )
-                self.software_button.SetFocus()
-            return
-
-        details = [f"发现新版本 {result.latest_version}。"]
-        if result.file_size:
-            details.append(f"安装包大小：{format_bytes(result.file_size)}")
-        if result.release_notes:
-            details.append(f"更新说明：\n{result.release_notes[:1200]}")
-        details.append("是否下载、校验 SHA-256 并启动安装程序？")
-        answer = wx.MessageBox(
-            "\n\n".join(details),
-            "发现软件更新",
-            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_INFORMATION,
-            self,
-        )
-        if answer != wx.YES:
-            self._software_checking = False
-            self._refresh_controls()
-            self._append("已取消本次软件更新。")
-            self.SetStatusText("已取消软件更新")
-            self.software_button.SetFocus()
-            return
-        self._append("正在下载软件更新安装包……")
-        self.progress.SetValue(0)
-        self.SetStatusText("正在下载软件更新安装包")
-        threading.Thread(
-            target=self._software_update_download_worker,
-            args=(result,),
-            daemon=True,
-        ).start()
-
-    def _software_update_download_worker(self, result: SoftwareUpdateResult) -> None:
-        def progress(received: int, total: int) -> None:
-            if total > 0:
-                percent = max(0, min(100, int(received * 100 / total)))
-                wx.CallAfter(self.progress.SetValue, percent)
-            wx.CallAfter(
-                self.SetStatusText,
-                f"正在下载更新：{format_bytes(received)} / {format_bytes(total) if total else '未知'}",
-            )
-
-        try:
-            downloaded = download_update_installer(result, on_progress=progress)
-            launch_update_installer(
-                downloaded.path,
-                expected_sha256=downloaded.sha256,
-            )
-        except Exception as exc:
-            wx.CallAfter(
-                self._software_update_install_failed,
-                f"软件更新失败：{self._safe_message(str(exc))}",
-            )
-            return
-        wx.CallAfter(self._software_update_installer_started, downloaded.path)
-
-    def _software_update_install_failed(self, message: str) -> None:
-        self._software_checking = False
-        self._refresh_controls()
-        self._append(message)
-        self.SetStatusText("软件更新失败")
-        wx.MessageBox(message, "软件更新失败", wx.OK | wx.ICON_ERROR, self)
-        self.software_button.SetFocus()
-
-    def _software_update_installer_started(self, installer: os.PathLike[str]) -> None:
-        self._software_checking = False
-        self._append(f"安装包已校验并启动：{installer}")
-        self.SetStatusText("安装程序已启动，正在退出当前版本")
-        self.Close()
-
-    def _startup_core_check(self) -> None:
-        if self._core_checking or self._closing:
-            return
-        self._core_checking = True
-        self._core_installing = AUTO_UPDATE_CORE
-        self._refresh_controls()
-        threading.Thread(
-            target=self._core_update_worker,
-            kwargs={"manual": False, "install": AUTO_UPDATE_CORE, "rollback": False},
-            daemon=True,
-        ).start()
-
-    def _on_core_update(self, _event: wx.Event) -> None:
-        if self._core_checking or self._busy or self._software_checking:
-            return
-        self._core_checking = True
-        self._core_installing = True
-        self._refresh_controls()
-        self._append("正在检查下载核心更新……")
-        threading.Thread(
-            target=self._core_update_worker,
-            kwargs={"manual": True, "install": False, "rollback": False},
-            daemon=True,
-        ).start()
-
-    def _core_update_worker(self, *, manual: bool, install: bool, rollback: bool = False) -> None:
-        updater = CoreUpdater(line_callback=self._append_threadsafe)
-        try:
-            result = (
-                updater.rollback()
-                if rollback
-                else updater.check_and_update(manual=manual, install=install)
-            )
-        except Exception as exc:
-            safe_error = self._safe_message(str(exc))
-            self.logger.error("核心更新任务未处理异常：%s", safe_error)
-            result = CoreUpdateResult(
-                ok=False,
-                updated=False,
-                current_version=updater.current_version(),
-                message=f"检查下载核心更新失败：{safe_error}",
-            )
-        wx.CallAfter(self._core_update_finished, result, manual, install, rollback)
-
-    def _core_update_finished(
-        self,
-        result: CoreUpdateResult,
-        manual: bool,
-        install: bool,
-        rollback: bool,
-    ) -> None:
-        self._core_checking = False
-        self._core_installing = False
-        self._refresh_controls()
-        self._append(result.message)
-        self.SetStatusText(f"版本 {VERSION}，核心 {self._core_version_text()}")
-        if self._closing:
-            return
-
-        if manual and result.available and not install and not rollback:
-            answer = wx.MessageBox(
-                f"发现下载核心新版本 {result.latest_version}。\n"
-                f"当前版本：{result.current_version}\n\n"
-                "是否现在下载、校验 SHA-256 并安装？",
-                "发现下载核心更新",
-                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_INFORMATION,
-                self,
-            )
-            if answer == wx.YES:
-                self._core_checking = True
-                self._core_installing = True
-                self._refresh_controls()
-                self._append("正在下载并安装下载核心更新……")
-                threading.Thread(
-                    target=self._core_update_worker,
-                    kwargs={"manual": True, "install": True, "rollback": False},
-                    daemon=True,
-                ).start()
-                return
-            self._append("已取消本次下载核心更新。")
-            self.SetStatusText("已取消下载核心更新")
-            self.core_button.SetFocus()
-            return
-
-        if manual:
-            if install:
-                title = "下载核心更新完成" if result.ok else "下载核心更新失败"
-                focus_target = self.core_button
-            else:
-                title = "下载核心更新检查" if result.ok else "下载核心更新检查失败"
-                focus_target = self.core_button
-            wx.MessageBox(
-                result.message,
-                title,
-                wx.OK | (wx.ICON_INFORMATION if result.ok else wx.ICON_ERROR),
-                self,
-            )
-            focus_target.SetFocus()
-
     @staticmethod
     def _safe_message(message: str) -> str:
         value = re.sub(
@@ -1491,15 +1245,6 @@ class MainFrame(wx.Frame):
 
     def _on_close(self, event: wx.CloseEvent) -> None:
         self._sync_completed_task_state()
-        if self._core_installing or self._software_update_blocks_ui:
-            wx.MessageBox(
-                "更新检查正在进行，请等待它完成后再退出。",
-                APP_NAME,
-                wx.OK | wx.ICON_INFORMATION,
-                self,
-            )
-            event.Veto()
-            return
         if self._busy:
             answer = wx.MessageBox(
                 "任务正在进行，是否取消任务并退出？",

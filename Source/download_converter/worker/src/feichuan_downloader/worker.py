@@ -16,7 +16,6 @@ from .config import (
     set_download_dir,
     set_quality_mode,
 )
-from .core_updater import CoreUpdater
 from .coordinator import (
     BatchDownloadSummary,
     DownloadCoordinator,
@@ -40,7 +39,6 @@ from .protocol import (
     sanitize_public_text,
 )
 from .quality import choices_from_media_descriptors
-from .software_updater import check_software_update
 from .windows_clipboard import ClipboardWriteError, copy_text_to_clipboard
 from .xiaoe_wechat_capture import XiaoeWechatCaptureSession
 
@@ -76,8 +74,6 @@ class WorkerService:
             "prepared.download",
             "generic.download",
             "quality.inspect",
-            "core_update.check",
-            "software_update.check",
             "direct_link.copy",
             "xiaoe.capture.download",
         }:
@@ -132,8 +128,6 @@ class WorkerService:
                 "douyin_login.status",
                 "douyin_login.check",
                 "douyin_login.clear",
-                "core_update.check",
-                "software_update.check",
                 "direct_link.copy",
                 "xiaoe.capture.prepare",
                 "xiaoe.capture.arm",
@@ -273,14 +267,12 @@ class WorkerService:
                 payload = self._generic_download(request.payload)
             elif request.message_type == "quality.inspect":
                 payload = self._quality_inspect(request.payload)
-            elif request.message_type == "core_update.check":
-                payload = self._core_update_check(request.payload)
             elif request.message_type == "direct_link.copy":
                 payload = self._direct_link_copy(request.payload)
             elif request.message_type == "xiaoe.capture.download":
                 payload = self._xiaoe_capture_download(request.payload)
             else:
-                payload = self._software_update_check(request.payload)
+                raise ProtocolError("unknown_message_type", "不支持的消息类型。")
             response = encode_message(request.request_id, f"{request.message_type}.result", payload)
         except ProtocolError as exc:
             response = encode_error(request.request_id, exc)
@@ -535,35 +527,6 @@ class WorkerService:
                 {"value": choice.preference.value, "label": choice.label}
                 for choice in choices
             ]
-        }
-
-    def _core_update_check(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
-        updater = CoreUpdater(line_callback=self._on_log_line)
-        result = updater.check_and_update(
-            manual=True,
-            install=bool(payload.get("install", False)),
-        )
-        return {
-            "ok": result.ok,
-            "updated": result.updated,
-            "available": result.available,
-            "current_version": result.current_version,
-            "latest_version": result.latest_version,
-            "message": sanitize_public_text(result.message),
-        }
-
-    @staticmethod
-    def _software_update_check(_payload: Mapping[str, Any]) -> Mapping[str, Any]:
-        result = check_software_update()
-        return {
-            "ok": result.ok,
-            "available": result.available,
-            "latest_version": result.latest_version,
-            "download_url": result.download_url,
-            "sha256": result.sha256,
-            "file_size": result.file_size,
-            "release_notes": sanitize_public_text(result.release_notes, limit=8000),
-            "message": sanitize_public_text(result.message),
         }
 
     @staticmethod
