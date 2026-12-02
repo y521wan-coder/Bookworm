@@ -1,6 +1,7 @@
 ﻿!include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 Unicode true
 CRCCheck on
 ManifestSupportedOS all
@@ -10,7 +11,21 @@ BrandingText "$%IAPP_DISPLAY_NAME% $%IAPP_VERSION%"
 OutFile "$%IAPP_DISPLAY_NAME%-Setup-$%IAPP_VERSION%.exe"
 InstallDir "$PROGRAMFILES\Bookworm"
 InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\$%IAPP_NAME%" "InstallLocation"
-RequestExecutionLevel admin
+# 2026.2.12 and earlier launch the downloaded installer via CreateProcess.
+# Start at the caller's level and request elevation before touching system files.
+RequestExecutionLevel user
+!macro EnsureAdministrator executable
+  System::Call "shell32::IsUserAnAdmin() i .r0"
+  ${If} $0 == 0
+    ${GetParameters} $0
+    ClearErrors
+    ExecShell "runas" "${executable}" "$0"
+    ${If} ${Errors}
+      SetErrorLevel 1
+    ${EndIf}
+    Quit
+  ${EndIf}
+!macroend
 SetCompress auto
 SetCompressor /solid lzma
 SetDatablockOptimize on
@@ -87,6 +102,7 @@ RMDir /r "$SMPROGRAMS\$StartMenuFolder"
 SectionEnd
 
 Function .onInit
+  !insertmacro EnsureAdministrator "$EXEPATH"
   StrCpy $LANGUAGE ${LANG_SIMPCHINESE}
 
   # Set registry view for checking old version and for the new install
@@ -117,6 +133,7 @@ done:
 FunctionEnd
 
 Function un.onInit
+!insertmacro EnsureAdministrator "$INSTDIR\Uninstall.exe"
 StrCpy $LANGUAGE ${LANG_SIMPCHINESE}
 StrCmp $%IAPP_ARCH% "x64" +1 +2
   SetRegView 64
