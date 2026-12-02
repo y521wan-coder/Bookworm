@@ -269,31 +269,30 @@ class AudioMusicDialog(wx.Dialog):
         self._download_percent = None
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
-        source_row = wx.BoxSizer(wx.HORIZONTAL)
-        source_row.Add(wx.StaticText(panel, label="音源："), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.source_choice = wx.Choice(panel)
-        self.source_choice.SetName("洛雪音乐源")
-        source_row.Add(self.source_choice, 1)
-        layout.Add(source_row, 0, wx.EXPAND | wx.ALL, 10)
         search_row = wx.BoxSizer(wx.HORIZONTAL)
         search_row.Add(wx.StaticText(panel, label="歌曲或有声作品："), 0, wx.ALIGN_CENTER_VERTICAL)
         self.keyword = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
-        self.keyword.SetName("搜索歌曲或有声作品")
-        search_row.Add(self.keyword, 1, wx.RIGHT, 8)
+        self.keyword.SetName("歌曲或有声作品")
+        search_row.Add(self.keyword, 1)
+        layout.Add(search_row, 0, wx.EXPAND | wx.ALL, 10)
+        source_row = wx.BoxSizer(wx.HORIZONTAL)
+        source_row.Add(wx.StaticText(panel, label="音源："), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.source_choice = wx.Choice(panel)
+        self.source_choice.SetName("音源")
+        source_row.Add(self.source_choice, 1, wx.RIGHT, 8)
         search = wx.Button(panel, label="搜索")
-        search_row.Add(search)
-        layout.Add(search_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        source_row.Add(search)
+        layout.Add(source_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         browse_row = wx.BoxSizer(wx.HORIZONTAL)
-        categories = wx.Button(panel, label="按分类浏览")
         local_music = wx.Button(panel, label="本地音乐")
+        radio = wx.Button(panel, label="收音机")
+        categories = wx.Button(panel, label="按分类浏览")
         artists = wx.Button(panel, label="按歌手浏览")
-        for button in (categories, artists):
+        for button in (local_music, radio, categories, artists):
             browse_row.Add(button, 0, wx.RIGHT, 8)
         layout.Add(browse_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        local_row = wx.BoxSizer(wx.HORIZONTAL)
-        local_row.Add(local_music, 0)
-        layout.Add(local_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         self.results = wx.ListCtrl(panel, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.results.Disable()
         self.results.SetName("歌曲列表")
         self.results.InsertColumn(0, "名称", width=340)
         self.results.InsertColumn(1, "演唱或作者", width=210)
@@ -314,6 +313,7 @@ class AudioMusicDialog(wx.Dialog):
         search.Bind(wx.EVT_BUTTON, self._search)
         categories.Bind(wx.EVT_BUTTON, self._open_categories)
         local_music.Bind(wx.EVT_BUTTON, self._open_local_music)
+        radio.Bind(wx.EVT_BUTTON, self._open_radio)
         artists.Bind(wx.EVT_BUTTON, self._open_artists)
         self.keyword.Bind(wx.EVT_TEXT_ENTER, self._search)
         self.results.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda event: self._activate_item())
@@ -323,6 +323,7 @@ class AudioMusicDialog(wx.Dialog):
         self.keyword.Bind(wx.EVT_CONTEXT_MENU, self._show_song_menu)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_dialog_key)
         close.Bind(wx.EVT_BUTTON, lambda event: self.Close())
+        self.keyword.SetFocus()
         self.CentreOnParent()
 
     def _on_list_key(self, event):
@@ -462,6 +463,15 @@ class AudioMusicDialog(wx.Dialog):
         with LocalMusicDialog(self) as dialog:
             dialog.ShowModal()
 
+    def _open_radio(self, event):
+        from bookworm.radio_gui import RadioDialog
+
+        with RadioDialog(self) as dialog:
+            try:
+                dialog.ShowModal()
+            finally:
+                dialog.shutdown()
+
     def _open_artists(self, event):
         listing = BrowseEntry("歌手列表", "artist_list", "")
         self.status.SetLabel("正在读取歌手列表...")
@@ -484,6 +494,7 @@ class AudioMusicDialog(wx.Dialog):
         self.songs = []
         self._view_label = label
         self._parent_entry = parent
+        self.results.Enable(bool(entries))
         self.results.DeleteAllItems()
         for entry in entries:
             row = self.results.InsertItem(self.results.GetItemCount(), entry.name)
@@ -501,6 +512,7 @@ class AudioMusicDialog(wx.Dialog):
         self.songs = songs
         self._parent_entry = None
         self._view_label = "歌曲"
+        self.results.Enable(bool(songs))
         self.results.DeleteAllItems()
         for song in songs:
             row = self.results.InsertItem(self.results.GetItemCount(), song.name)
@@ -541,6 +553,7 @@ class AudioMusicDialog(wx.Dialog):
             self._parent_entry = None
             self._view_label = ""
             self.results.DeleteAllItems()
+            self.results.Disable()
             self.status.SetLabel("已返回有声音乐首页；再按退格返回主界面。")
             self.source_choice.SetFocus()
         elif entries:

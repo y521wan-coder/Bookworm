@@ -1,0 +1,17 @@
+<Window x:Class="LanzouAccessibleClient.App.SupportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="支持作者"
+        WindowStartupLocation="CenterScreen"
+        WindowState="Maximized"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        AutomationProperties.Name="支持作者">
+    <Grid>
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <Image x:Name="QrImage" MaxWidth="900" MaxHeight="820" Stretch="Uniform" Margin="10"
+                   AutomationProperties.Name="微信支付二维码" />
+            <TextBlock x:Name="QrMissingText" Text="未找到打赏二维码文件：D:\打赏二维码.jpg" FontSize="18"
+                       HorizontalAlignment="Center" Visibility="Collapsed" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -26,7 +26,7 @@ class StructuralNavigationHarness:
 def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
     assert HOME_ITEMS == (
         "电子书", "争渡论坛", "有声音乐", "微信消息朗读", "下载工具",
-        "录音机", "DeepSeek搜索", "设置", "退出",
+        "蓝奏云", "录音机", "DeepSeek搜索", "设置", "退出",
     )
     assert EBOOK_ITEMS == (
         "打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...",
@@ -74,18 +74,20 @@ def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
 
     open_wechat = Mock()
     open_downloader = Mock()
+    open_cloud = Mock()
     monkeypatch.setattr(book_viewer.wechat_reader, "open_wechat_reader", open_wechat)
     monkeypatch.setattr(book_viewer.download_converter, "open_download_converter", open_downloader)
+    monkeypatch.setattr(book_viewer.lanzou_cloud, "open_lanzou_cloud", open_cloud)
     other_actions = (
         viewer.fileMenu.onOpenZdsrForum, viewer.fileMenu.onOpenAudioMusic,
-        open_wechat, open_downloader, viewer._open_recorder,
+        open_wechat, open_downloader, open_cloud, viewer._open_recorder,
         viewer._open_ai_search, viewer.fileMenu.onPreferences,
     )
     for index, action in enumerate(other_actions, start=1):
         selected[0] = index
         BookViewerWindow.on_home_action(viewer, None)
         action.assert_called_once()
-    selected[0] = 8
+    selected[0] = HOME_ITEMS.index("退出")
     BookViewerWindow.on_home_action(viewer, None)
     viewer.request_exit.assert_called_once_with()
 

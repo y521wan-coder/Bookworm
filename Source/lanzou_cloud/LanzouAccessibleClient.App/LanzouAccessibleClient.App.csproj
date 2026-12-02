@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Version>1.0.4</Version>
+    <AssemblyVersion>1.0.4.0</AssemblyVersion>
+    <FileVersion>1.0.4.0</FileVersion>
+    <AssemblyName>飞船蓝奏云</AssemblyName>
+    <Product>飞船蓝奏云</Product>
+    <Company>飞船蓝奏云</Company>
+  </PropertyGroup>
+
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\DownloadComplete.wav" />
+  </ItemGroup>
+</Project>

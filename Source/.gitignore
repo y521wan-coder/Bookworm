@@ -129,6 +129,9 @@ scripts/release-info.json
 # OS generated files
 Thumbs.db
 wechat_reader/publish/
+lanzou_cloud/publish/
+lanzou_cloud/**/bin/
+lanzou_cloud/**/obj/
 wechat_reader/**/bin/
 wechat_reader/**/obj/
 download_converter/publish/

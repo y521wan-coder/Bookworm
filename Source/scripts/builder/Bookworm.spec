@@ -59,6 +59,10 @@ DOWNLOADER_PUBLISH = root.resolve() / "download_converter" / "publish"
 if not (DOWNLOADER_PUBLISH / "飞船下载转换工具.exe").is_file() or not (DOWNLOADER_PUBLISH / "feichuan-worker.exe").is_file():
     raise RuntimeError(f"Missing bundled downloader. Run scripts/build_download_converter.ps1 first: {DOWNLOADER_PUBLISH}")
 DATA_FILES.append((str(DOWNLOADER_PUBLISH), "download_converter"))
+LANZOU_PUBLISH = root.resolve() / "lanzou_cloud" / "publish"
+if not (LANZOU_PUBLISH / "飞船蓝奏云.exe").is_file():
+    raise RuntimeError(f"Missing bundled Lanzou client. Run scripts/build_lanzou_cloud.ps1 first: {LANZOU_PUBLISH}")
+DATA_FILES.append((str(LANZOU_PUBLISH), "lanzou_cloud"))
 for pkg_name in PACKAGES_WITH_DATA:
     DATA_FILES += collect_data_files(pkg_name)
 
@@ -101,7 +105,7 @@ block_cipher = None
 
 a = Analysis(
     ["Bookworm.py"],
-    pathex=[""],
+    pathex=[str(root.resolve())],
     binaries=([(NODE_BINARY, ".")] if NODE_BINARY else []) + VLC_BINARIES,
     datas=DATA_FILES,
     hiddenimports=HIDDEN_IMPORTS,

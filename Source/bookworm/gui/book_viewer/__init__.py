@@ -7,7 +7,7 @@ import wx
 import wx.adv
 
 from bookworm import app, config, speech
-from bookworm import download_converter, wechat_reader
+from bookworm import download_converter, lanzou_cloud, wechat_reader
 from bookworm.concurrency import CancellationToken
 from bookworm.document import (
     ArchiveContainsMultipleDocuments,
@@ -56,7 +56,7 @@ log = logger.getChild(__name__)
 
 HOME_ITEMS = (
     "电子书", "争渡论坛", "有声音乐", "微信消息朗读", "下载工具",
-    "录音机", "DeepSeek搜索", "设置", "退出",
+    "蓝奏云", "录音机", "DeepSeek搜索", "设置", "退出",
 )
 EBOOK_ITEMS = ("打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...")
 
@@ -365,6 +365,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
                 self.fileMenu.onOpenAudioMusic,
                 lambda _: wechat_reader.open_wechat_reader(self),
                 lambda _: download_converter.open_download_converter(self),
+                lambda _: lanzou_cloud.open_lanzou_cloud(self),
                 self._open_recorder,
                 self._open_ai_search,
                 self.fileMenu.onPreferences,

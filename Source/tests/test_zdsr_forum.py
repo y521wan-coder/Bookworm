@@ -283,6 +283,19 @@ def test_real_forum_shape_extracts_floors_and_page_controls():
     assert "第一楼正文" in page.posts[0].text
     assert page.posts[0].reply_url == "https://www.zd.hk/post-post.htm?fid=1&tid=12&pid=99"
     assert [link.label for link in zdsr_forum.make_page_navigation(page)] == [
+        "下一页", "到尾页", "页数跳转 当前第1页 共2页"
+    ]
+    second_page = zdsr_forum.ForumPage(
+        page.title, page.text, "https://www.zd.hk/thread/12?page=2", page.links, page.posts)
+    assert [link.label for link in zdsr_forum.make_page_navigation(second_page)] == [
+        "第一页", "到尾页", "上一页", "页数跳转 当前第2页 共2页"
+    ]
+    board = zdsr_forum.ForumPage(
+        page.title, page.text, "https://www.zd.hk/forum/2", (
+            zdsr_forum.ForumLink("1", "https://www.zd.hk/forum/2?page=1"),
+            zdsr_forum.ForumLink("2", "https://www.zd.hk/forum/2?page=2"),
+        ))
+    assert [link.label for link in zdsr_forum.make_page_navigation(board)] == [
         "第一页", "到尾页", "下一页", "页数跳转 当前第1页 共2页"
     ]
 

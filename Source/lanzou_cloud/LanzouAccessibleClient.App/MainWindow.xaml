@@ -1,0 +1,201 @@
+<Window x:Class="LanzouAccessibleClient.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="飞船蓝奏云" Height="720" Width="1040"
+        MinHeight="600" MinWidth="900"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewKeyUp="Window_PreviewKeyUp"
+        AutomationProperties.Name="飞船蓝奏云">
+    <DockPanel Margin="12">
+        <StatusBar DockPanel.Dock="Bottom" AutomationProperties.Name="状态栏">
+            <StatusBarItem>
+                <TextBlock x:Name="StatusText" Text="未登录。请输入账号和密码后按登录。" AutomationProperties.LiveSetting="Assertive" />
+            </StatusBarItem>
+        </StatusBar>
+
+        <Menu DockPanel.Dock="Top" KeyboardNavigation.TabNavigation="None" AutomationProperties.Name="菜单栏">
+            <MenuItem Header="文件(_F)">
+                <MenuItem Header="刷新当前目录" Click="RefreshButton_Click" InputGestureText="F5" />
+                <Separator />
+                <MenuItem Header="上传文件到当前文件夹" Click="UploadFileButton_Click" InputGestureText="Ctrl+U" />
+                <MenuItem Header="上传文件夹到当前文件夹" Click="UploadFolderButton_Click" InputGestureText="Ctrl+Shift+U" />
+                <MenuItem Header="新建文件夹" Click="CreateFolderButton_Click" />
+                <Separator />
+                <MenuItem Header="退出" Click="ExitMenuItem_Click" />
+            </MenuItem>
+            <MenuItem Header="操作(_A)">
+                <MenuItem Header="进入文件夹" Click="OpenSelectedFolder_Click" />
+                <MenuItem x:Name="PlayMenuItem" Header="用默认播放器播放" Click="PlaySelectedMenuItem_Click" />
+                <MenuItem Header="下载" Click="DownloadButton_Click" InputGestureText="Ctrl+D" />
+                <MenuItem Header="复制分享链接" Click="ShareButton_Click" InputGestureText="Ctrl+S" />
+                <MenuItem Header="复制下载直连" Click="DirectLinkButton_Click" />
+                <Separator />
+                <MenuItem Header="复制" Click="CopySelectedMenuItem_Click" InputGestureText="Ctrl+C" />
+                <MenuItem Header="剪切" Click="CutSelectedMenuItem_Click" InputGestureText="Ctrl+X" />
+                <MenuItem Header="粘贴到当前文件夹" Click="PasteMenuItem_Click" InputGestureText="Ctrl+V" />
+                <Separator />
+                <MenuItem Header="重命名" Click="RenameButton_Click" InputGestureText="F2" />
+                <MenuItem Header="设置提取码" Click="PasswordButton_Click" />
+                <MenuItem Header="删除" Click="DeleteButton_Click" InputGestureText="Delete" />
+            </MenuItem>
+            <MenuItem Header="设置(_S)">
+                <MenuItem Header="显示登录区域" Click="ShowLoginMenuItem_Click" />
+                <MenuItem Header="使用已保存登录" Click="SavedCookieButton_Click" />
+            </MenuItem>
+            <MenuItem Header="帮助(_H)">
+                <MenuItem Header="关于飞船蓝奏云" Click="AboutMenuItem_Click" />
+            </MenuItem>
+        </Menu>
+
+        <GroupBox x:Name="LoginPanel" Header="登录" DockPanel.Dock="Top" Padding="8" Margin="0,8,0,8" AutomationProperties.Name="登录区域">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="180" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="180" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Label Grid.Column="0" Content="账号" Target="{Binding ElementName=UsernameBox}" />
+                <TextBox Grid.Column="1" x:Name="UsernameBox" Margin="4,0,12,0" AutomationProperties.Name="蓝奏云账号" />
+                <Label Grid.Column="2" Content="密码" Target="{Binding ElementName=PasswordBox}" />
+                <PasswordBox Grid.Column="3" x:Name="PasswordBox" Margin="4,0,12,0" AutomationProperties.Name="蓝奏云密码" />
+                <Button Grid.Column="4" x:Name="LoginButton" Content="登录" MinWidth="80" Click="LoginButton_Click" AutomationProperties.Name="登录蓝奏云" />
+                <Button Grid.Column="5" x:Name="SavedCookieButton" Content="使用已保存登录" MinWidth="120" Margin="8,0,0,0" Click="SavedCookieButton_Click" AutomationProperties.Name="使用已保存的登录状态" />
+                <CheckBox Grid.Column="6" x:Name="RememberPasswordBox" Content="记住账号密码" IsChecked="True" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="记住账号密码" />
+            </Grid>
+        </GroupBox>
+
+        <ToolBar x:Name="MainToolbar" DockPanel.Dock="Top" Margin="0,8,0,8" Visibility="Collapsed" Focusable="False" KeyboardNavigation.TabNavigation="None" AutomationProperties.Name="文件操作工具栏">
+            <Button Content="刷新 F5" Click="RefreshButton_Click" AutomationProperties.Name="刷新当前目录" />
+            <Button Content="新建文件夹" Click="CreateFolderButton_Click" AutomationProperties.Name="新建文件夹" />
+            <Button Content="上传文件 Ctrl+U" Click="UploadFileButton_Click" AutomationProperties.Name="上传文件" />
+            <Button Content="上传文件夹 Ctrl+Shift+U" Click="UploadFolderButton_Click" AutomationProperties.Name="上传文件夹" />
+            <Button Content="下载 Ctrl+D" Click="DownloadButton_Click" AutomationProperties.Name="下载选中文件" />
+            <Button Content="分享 Ctrl+S" Click="ShareButton_Click" AutomationProperties.Name="复制分享链接" />
+            <Button Content="复制直连" Click="DirectLinkButton_Click" AutomationProperties.Name="复制下载直连" />
+            <Button Content="重命名 F2" Click="RenameButton_Click" AutomationProperties.Name="重命名选中项目" />
+            <Button Content="设置提取码" Click="PasswordButton_Click" AutomationProperties.Name="设置选中项目提取码" />
+            <Button Content="删除 Delete" Click="DeleteButton_Click" AutomationProperties.Name="删除选中项目" />
+        </ToolBar>
+
+        <Grid KeyboardNavigation.TabNavigation="None">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="170" />
+            </Grid.RowDefinitions>
+
+            <ListView x:Name="FilesGrid"
+                      Grid.Row="0"
+                      TabIndex="0"
+                      SelectionMode="Extended"
+                      ItemsSource="{Binding Items}"
+                      MouseDoubleClick="FilesGrid_MouseDoubleClick"
+                      KeyDown="FilesGrid_KeyDown"
+                      SelectionChanged="FilesGrid_SelectionChanged"
+                      ContextMenuOpening="FilesGrid_ContextMenuOpening"
+                      AutomationProperties.Name="蓝奏云文件列表"
+                      AutomationProperties.HelpText="像资源管理器一样使用。上下方向键浏览，回车进入文件夹，菜单键或 Shift+F10 打开右键菜单，Backspace 或 Alt+Left 返回上级目录，Ctrl+C 复制、Ctrl+X 剪切、Ctrl+V 粘贴到当前文件夹。">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding ScreenReaderSummary}" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.View>
+                    <GridView>
+                        <GridViewColumn Header="类型" DisplayMemberBinding="{Binding Kind}" Width="90" />
+                        <GridViewColumn Header="名称" DisplayMemberBinding="{Binding Name}" Width="420" />
+                        <GridViewColumn Header="大小" DisplayMemberBinding="{Binding Size}" Width="110" />
+                        <GridViewColumn Header="时间" DisplayMemberBinding="{Binding Time}" Width="160" />
+                        <GridViewColumn Header="分享状态" DisplayMemberBinding="{Binding ShareStatus}" Width="130" />
+                    </GridView>
+                </ListView.View>
+                <ListView.ContextMenu>
+                    <ContextMenu x:Name="FilesContextMenu" Opened="FilesContextMenu_Opened">
+                        <MenuItem x:Name="ContextOpenFolderItem" Header="进入文件夹" Click="OpenSelectedFolder_Click" />
+                        <MenuItem x:Name="ContextPlayItem" Header="用默认播放器播放" Click="PlaySelectedMenuItem_Click" />
+                        <Separator />
+                        <MenuItem Header="上传文件到当前文件夹" Click="UploadFileButton_Click" />
+                        <MenuItem Header="上传文件夹到当前文件夹" Click="UploadFolderButton_Click" />
+                        <Separator />
+                        <MenuItem x:Name="ContextDownloadItem" Header="下载" Click="DownloadButton_Click" />
+                        <MenuItem x:Name="ContextShareItem" Header="复制分享链接" Click="ShareButton_Click" />
+                        <MenuItem x:Name="ContextDirectLinkItem" Header="复制下载直连" Click="DirectLinkButton_Click" />
+                        <Separator />
+                        <MenuItem x:Name="ContextCopyItem" Header="复制" Click="CopySelectedMenuItem_Click" />
+                        <MenuItem x:Name="ContextCutItem" Header="剪切" Click="CutSelectedMenuItem_Click" />
+                        <MenuItem x:Name="ContextPasteItem" Header="粘贴到当前文件夹" Click="PasteMenuItem_Click" />
+                        <Separator />
+                        <MenuItem x:Name="ContextRenameItem" Header="重命名" Click="RenameButton_Click" />
+                        <MenuItem x:Name="ContextPasswordItem" Header="设置提取码" Click="PasswordButton_Click" />
+                        <Separator />
+                        <MenuItem x:Name="ContextDeleteItem" Header="删除" Click="DeleteButton_Click" />
+                    </ContextMenu>
+                </ListView.ContextMenu>
+            </ListView>
+
+            <StackPanel x:Name="ActionPanel"
+                        Grid.Row="1"
+                        Visibility="Collapsed"
+                        Margin="0,8,0,0"
+                        Orientation="Horizontal"
+                        KeyboardNavigation.TabNavigation="None"
+                        AutomationProperties.Name="选中项目操作">
+                <Button x:Name="ActionOpenFolderButton" Content="进入" Click="OpenSelectedFolder_Click" AutomationProperties.Name="进入文件夹" />
+                <Separator Width="8" />
+                <Button Content="上传文件" Click="UploadFileButton_Click" AutomationProperties.Name="上传文件到当前文件夹" />
+                <Button Content="上传文件夹" Click="UploadFolderButton_Click" AutomationProperties.Name="上传文件夹到当前文件夹" />
+                <Button Content="新建文件夹" Click="CreateFolderButton_Click" AutomationProperties.Name="新建文件夹" />
+                <Button Content="刷新" Click="RefreshButton_Click" AutomationProperties.Name="刷新当前目录" />
+                <Separator Width="8" />
+                <Button x:Name="ActionDownloadButton" Content="下载" Click="DownloadButton_Click" AutomationProperties.Name="下载选中文件" />
+                <Button x:Name="ActionShareButton" Content="复制分享链接" Click="ShareButton_Click" AutomationProperties.Name="复制分享链接" />
+                <Button x:Name="ActionDirectLinkButton" Content="复制下载直连" Click="DirectLinkButton_Click" AutomationProperties.Name="复制下载直连" />
+                <Separator Width="8" />
+                <Button x:Name="ActionRenameButton" Content="重命名" Click="RenameButton_Click" AutomationProperties.Name="重命名选中项目" />
+                <Button x:Name="ActionPasswordButton" Content="设置提取码" Click="PasswordButton_Click" AutomationProperties.Name="设置选中项目提取码" />
+                <Button x:Name="ActionDeleteButton" Content="删除" Click="DeleteButton_Click" AutomationProperties.Name="删除选中项目" />
+                <Separator Width="8" />
+                <Button x:Name="SupportButton" Content="支持一下" Click="SupportButton_Click" AutomationProperties.Name="支持作者，打开打赏微信二维码" />
+            </StackPanel>
+
+            <GroupBox Grid.Row="2" Header="上传和下载队列" Margin="0,8,0,0" AutomationProperties.Name="上传和下载队列">
+                <DataGrid x:Name="TransfersGrid"
+                          TabIndex="2"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          ItemsSource="{Binding Transfers}"
+                          AutomationProperties.Name="传输任务列表">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="方向" Binding="{Binding Direction}" Width="90" />
+                        <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*" />
+                        <DataGridTemplateColumn Header="进度" Width="180">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="4,2" MinHeight="20">
+                                        <ProgressBar Minimum="0"
+                                                     Maximum="100"
+                                                     Value="{Binding Progress}"
+                                                     AutomationProperties.Name="{Binding ProgressText}" />
+                                        <TextBlock Text="{Binding ProgressText}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="240" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </GroupBox>
+        </Grid>
+    </DockPanel>
+</Window>

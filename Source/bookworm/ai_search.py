@@ -1,8 +1,9 @@
-"""Text-only model questions. No tools, file access, or agent actions."""
+"""Model requests, official DeepSeek attachments, and account settings."""
 
 import json
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -40,8 +41,11 @@ def load_deepseek_profile():
             profile = dict(profile)
             if profile.get("model") not in DEEPSEEK_MODELS.values():
                 profile["model"] = "deepseek-flash"
+            profile.setdefault("effort", "low")
             return profile
-    return new_profile("DeepSeek", "openai", "https://api.deepseek.com", "deepseek-flash")
+    profile = new_profile("DeepSeek", "openai", "https://api.deepseek.com", "deepseek-flash")
+    profile["effort"] = "low"
+    return profile
 
 
 def settings_path():
@@ -167,7 +171,7 @@ def _cited_sources(data):
 
 
 def _extract_responses_text(data):
-    if data.get("status") != "completed":
+    if data.get("status") not in ("completed", "incomplete"):
         raise RuntimeError("模型未能完成回答，请稍后重试。")
     texts, sources = [], []
     for item in data.get("output") or []:
@@ -184,7 +188,7 @@ def _extract_responses_text(data):
                     if url and url not in sources:
                         sources.append(url)
     answer = "\n".join(texts).strip()
-    if not answer:
+    if not answer and data.get("status") != "incomplete":
         raise RuntimeError("模型没有返回文字内容。")
     return answer + ("\n\n参考来源：\n" + "\n".join(sources) if sources else "")
 
@@ -205,7 +209,161 @@ def _used_web_search(model, data):
                for call in step.get("calls") or [])
 
 
+_model_limits = {}
+_limits_checked_at = 0
+_FILES_URL = "https://api.deepseek.com/files"
+
+
+def output_limit(model, key):
+    """Refresh official model metadata at most once a day per running client."""
+    global _limits_checked_at
+    now = time.monotonic()
+    if not _limits_checked_at or now - _limits_checked_at >= 86400:
+        try:
+            response = requests.get("https://api.deepseek.com/models",
+                                    headers={"Authorization": "Bearer " + key},
+                                    timeout=(5, 10), allow_redirects=False)
+            if response.status_code == 200:
+                for item in response.json()["data"]:
+                    limit = item.get("max_output_tokens")
+                    if isinstance(limit, int) and limit > 0:
+                        _model_limits[item["id"]] = limit
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            pass
+        _limits_checked_at = now
+    return _model_limits.get(model, 393216)
+
+
+def _check_response(response, operation):
+    if 200 <= response.status_code < 300:
+        return
+    try:
+        message = str(response.json()["error"]["message"]).lower()
+    except (ValueError, KeyError, TypeError):
+        message = ""
+    if "context" in message or "too many tokens" in message:
+        raise ValueError("这次问题、历史或附件超过模型的上下文容量。请新建会话或分开发送。")
+    raise RuntimeError(f"{operation}失败（HTTP {response.status_code}）。")
+
+
+def upload_file(key, name, purpose, data):
+    response = requests.post(_FILES_URL, headers={"Authorization": "Bearer " + key},
+                             data={"purpose": purpose}, files={"file": (name, data)},
+                             timeout=(10, 610), allow_redirects=False)
+    _check_response(response, f"上传 {name}")
+    file_id = response.json().get("id")
+    if not file_id:
+        raise RuntimeError("上传接口没有返回文件编号。")
+    return file_id
+
+
+def delete_file(key, file_id):
+    response = requests.delete(_FILES_URL + "/" + quote(file_id, safe=""),
+                               headers={"Authorization": "Bearer " + key},
+                               timeout=(10, 30), allow_redirects=False)
+    if response.status_code != 404:
+        _check_response(response, "删除云端附件")
+
+
+def _user_message(question, files, referenced):
+    content = []
+    for item in files:
+        if item["id"] in referenced:
+            content.append({"type": "text", "text": "再次引用之前的附件：" + item["name"]})
+        else:
+            content.append({"type": "file", "file_id": item["id"]})
+            referenced.add(item["id"])
+    if content:
+        content.append({"type": "text", "text": question})
+    return {"role": "user", "content": content or question}
+
+
+def deepseek_turn(profile, key, question, *, history=(), files=(), online=True, limit=393216):
+    if not supports_web_search(profile) or not key.strip() or not question.strip():
+        raise ValueError("请确认 DeepSeek 模型、密钥和问题。")
+    model = profile["model"]
+    pro = model == "deepseek-v4-pro"
+    if pro and (files or any(turn["files"] for turn in history)):
+        raise ValueError("带附件的会话需要使用 Flash。")
+    instruction = "按问题所需的深度完整回答，简单问题直接作答。用文字回答，不执行代码。不确定时说明。"
+    if online:
+        instruction += "需要最新资料或验证联网时使用联网工具，以实际结果为准，保留来源。不要从搜索结果猜测当前日期。"
+    else:
+        instruction += "本次关闭了联网搜索和链接读取。"
+    messages = []
+    referenced = set()
+    for turn in history:
+        messages.append(_user_message(turn["question"], turn["files"], referenced))
+        if online and turn["model"] == model and turn.get("web_history"):
+            messages.extend(turn["web_history"])
+        else:
+            messages.append({"role": "assistant", "content": turn["answer"]})
+    messages.append(_user_message(question, files, referenced))
+    effort = profile.get("effort", "default")
+    if effort not in DEEPSEEK_EFFORTS.values():
+        raise ValueError("不支持的思考档位。")
+    body = {"model": model}
+    if pro:
+        url = "https://api.deepseek.com/responses"
+        body.update(input=messages, instructions=instruction, max_output_tokens=limit)
+        if online:
+            body["tools"] = [{"type": "web_search"}]
+        if effort != "default":
+            body["reasoning"] = {"effort": effort}
+    else:
+        url = validate_profile(profile) + "/chat/completions"
+        body.update(messages=[{"role": "system", "content": instruction}, *messages], max_tokens=limit)
+        if online:
+            body["tools"] = [{"type": "deepseek_web_search"}, {"type": "deepseek_read_url"}]
+        if effort != "default":
+            body["reasoning_effort"] = effort
+    try:
+        response = requests.post(url, headers={"Authorization": "Bearer " + key},
+                                 json=body, timeout=(10, 600), allow_redirects=False)
+    except requests.RequestException as exc:
+        raise RuntimeError("连接 DeepSeek 失败，请检查网络。") from exc
+    _check_response(response, "DeepSeek 请求")
+    data = response.json()
+    if data.get("error"):
+        raise RuntimeError("DeepSeek 未能完成回答。")
+    replay = []
+    if pro:
+        truncated = data.get("status") == "incomplete" and (
+            data.get("incomplete_details") or {}).get("reason") == "max_output_tokens"
+        if data.get("status") == "incomplete" and not truncated:
+            raise RuntimeError("DeepSeek 未能完成回答。")
+        answer = _extract_responses_text(data)
+        if online and any(item.get("type") == "web_search_call" for item in data["output"]):
+            replay = data["output"]
+    else:
+        choice = data["choices"][0]
+        truncated = choice.get("finish_reason") == "length"
+        answer = _extract_text("openai", data)
+        sources = _cited_sources(data)
+        if sources:
+            answer += "\n\n参考来源：\n" + "\n".join(sources)
+        if online and choice["message"].get("server_tool_calls"):
+            replay = [dict(choice["message"], role="assistant")]
+    if truncated:
+        answer += "\n\n已达到本次生成上限，可在当前会话输入“继续”续写。"
+    if not answer:
+        raise RuntimeError("模型没有返回文字内容。")
+    if online and _asks_about_connection(question):
+        verified = _used_web_search(model, data)
+        if not verified and re.fullmatch(r"[你您]?(?:现在|当前)?(?:是|能|可以)?(?:联网|上网)(?:的)?[吗么]?[？?。！!\s]*", question):
+            raise RuntimeError("本次未完成实际联网搜索，请重试。")
+        # Correct the short stock denial, but retain substantive answers to compound questions.
+        if verified and answer.split("\n", 1)[0].strip() in ("我无法联网。", "无法联网。"):
+            answer = answer.removeprefix(answer.split("\n", 1)[0]).lstrip()
+        status = "可以联网。已通过 DeepSeek 服务端搜索完成本次验证。" if verified else "本次未完成实际联网验证。"
+        answer = status + "\n" + answer
+    return {"question": question, "files": list(files), "model": model, "answer": answer,
+            "web_history": replay, "usage": data.get("usage") or {}}
+
+
 def ask(profile, key, question):
+    if supports_web_search(profile):
+        return deepseek_turn(profile, key, question)["answer"]
     base = validate_profile(profile)
     if not key.strip() or not question.strip():
         raise ValueError("请填写 API 密钥和搜索内容。")
@@ -215,27 +373,10 @@ def ask(profile, key, question):
     if effort not in DEEPSEEK_EFFORTS.values():
         raise ValueError("不支持的思考档位。")
     instruction = "请只用文字回答用户的问题，不执行代码或其它操作。不确定的信息请明确说明。"
-    if supports_web_search(profile):
-        instruction += (
-            "你已接入 DeepSeek 服务端联网搜索工具。用户询问是否联网、要求实时资料或最新信息时，"
-            "先调用联网工具验证，再依据实际结果回答；不要套用‘无法联网’的通用答复。"
-            "不要从搜索结果猜测当前日期。工具没有成功返回时须明确说明。"
-        )
-    if supports_web_search(profile) and model == "deepseek-v4-pro":
-        url = "https://api.deepseek.com/responses"
-        headers = {"Authorization": "Bearer " + key}
-        body = {"model": model, "instructions": instruction, "input": question,
-                "tools": [{"type": "web_search"}]}
-        if effort != "default":
-            body["reasoning"] = {"effort": effort}
-    elif kind == "openai":
+    if kind == "openai":
         url = base + "/chat/completions"
         headers = {"Authorization": "Bearer " + key}
         body = {"model": model, "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": question}]}
-        if supports_web_search(profile):
-            body["tools"] = [{"type": "deepseek_web_search"}, {"type": "deepseek_read_url"}]
-        if supports_balance(profile) and effort != "default":
-            body["reasoning_effort"] = effort
     elif kind == "anthropic":
         url = base + "/messages"
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -253,26 +394,9 @@ def ask(profile, key, question):
         data = response.json()
         if isinstance(data, dict) and data.get("error"):
             raise RuntimeError("模型未能完成回答，请稍后重试。")
-        if supports_web_search(profile) and _asks_about_connection(question):
-            if not _used_web_search(model, data):
-                raise RuntimeError("本次未完成实际联网搜索，请重试。")
-            answer = "可以联网。已通过 DeepSeek 服务端搜索完成本次验证。"
-            if model == "deepseek-v4-pro":
-                detailed = _extract_responses_text(data)
-                if "参考来源：" in detailed:
-                    return answer + detailed[detailed.index("\n\n参考来源："):]
-                return answer
-            sources = _cited_sources(data)
-            return answer + ("\n\n参考来源：\n" + "\n".join(sources) if sources else "")
-        if supports_web_search(profile) and model == "deepseek-v4-pro":
-            return _extract_responses_text(data)
         answer = _extract_text(kind, data)
         if not answer:
             raise RuntimeError("模型没有返回文字内容。")
-        if supports_web_search(profile):
-            sources = _cited_sources(data)
-            if sources:
-                answer += "\n\n参考来源：\n" + "\n".join(sources)
         return answer
     except requests.RequestException as exc:
         raise RuntimeError("连接模型接口失败，请检查网络和接口地址。") from exc

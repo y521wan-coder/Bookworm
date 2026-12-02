@@ -4,6 +4,7 @@ import multiprocessing
 import os
 import platform
 import sys
+from contextlib import nullcontext
 from functools import partial
 
 import wx
@@ -181,6 +182,27 @@ def init_app_and_run_main_loop():
         return
     appinfo.command_line_mode = False
 
+    if sys.platform != "win32":
+        return _run_gui()
+
+    from bookworm.platforms.win32 import single_instance
+
+    # Settings can launch a replacement just before the old GUI finishes exiting.
+    restarting = getattr(appinfo.args, "restarted", False)
+    with single_instance.claim_instance(timeout_ms=15000 if restarting else 0) as primary:
+        if primary:
+            return _run_gui()
+        is_file_request = appinfo.args.subcommand_cls is LauncherSubcommandHandler and not restarting
+        if is_file_request:
+            filename = appinfo.args.filename
+            if os.path.isfile(filename):
+                filename = os.path.abspath(filename)
+            if single_instance.forward_open_request(filename):
+                return
+        single_instance.notify_duplicate(file_requested=is_file_request)
+
+
+def _run_gui():
     if IS_IN_MAIN_PROCESS or not appinfo.is_frozen:
         configure_logger()
     log_diagnostic_info()
@@ -209,7 +231,19 @@ def init_app_and_run_main_loop():
     app.SetTopWindow(mainFrame)
     mainFrame.Show(True)
     app_window_shown.send(mainFrame)
-    app.MainLoop()
+    receiver = nullcontext()
+    if sys.platform == "win32":
+        from bookworm.platforms.win32.single_instance import receive_open_requests
+
+        def open_in_this_window(argument):
+            if mainFrame.IsIconized():
+                mainFrame.Iconize(False)
+            mainFrame.restore_from_tray()
+            LauncherSubcommandHandler._open_arg_file(mainFrame, argument)
+
+        receiver = receive_open_requests(lambda arg: wx.CallAfter(open_in_this_window, arg))
+    with receiver:
+        app.MainLoop()
     log.info("Shutting down the application.")
     app_shuttingdown.send(app)
 

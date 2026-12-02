@@ -90,6 +90,7 @@ _SPACE_RE = re.compile(r"[\t\f\v ]+")
 _BLANK_LINES_RE = re.compile(r"\n{3,}")
 _TEMPLATE_RE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _TRAILING_INDEX_RE = re.compile(r"^(.*)\.(-?\d+)$")
+_EXCLUDED_INDICES_RE = re.compile(r"(?<!\\)!(-?\d+(?::-?\d+)*)$")
 
 
 def _ensure_static(value: object):
@@ -324,6 +325,13 @@ def _css_select(context, rule: str, *, want_nodes: bool) -> list:
             output = segments.pop().lower()
     current = [context]
     for raw_segment in segments:
+        raw_segment = raw_segment.strip()
+        excluded = set()
+        if not css_mode and not raw_segment.startswith("text."):
+            match = _EXCLUDED_INDICES_RE.search(raw_segment)
+            if match:
+                excluded = {int(value) for value in match[1].split(":")}
+                raw_segment = raw_segment[:match.start()]
         selector, index, embedded_output = _legacy_segment_to_selector(raw_segment)
         if embedded_output:
             output = embedded_output
@@ -345,6 +353,12 @@ def _css_select(context, rule: str, *, want_nodes: bool) -> list:
                     values = list(node.select(selector or "*"))
                 except Exception as exc:
                     raise BookSourceError(f"CSS 规则无效：{selector}") from exc
+            if excluded:
+                count = len(values)
+                values = [
+                    value for pos, value in enumerate(values)
+                    if pos not in excluded and pos - count not in excluded
+                ]
             selected.extend(_pick_index(values, index))
         current = selected
         if not current:

@@ -390,6 +390,26 @@ def test_static_html_source_searches_and_downloads_atomically(tmp_path, html_sou
     assert not list(tmp_path.glob("*.part"))
 
 
+def test_chapter_list_excludes_first_and_last_links(html_source):
+    html_source["ruleToc"] = {
+        "chapterList": "#chapterlist@a!0:-1",
+        "chapterName": "text",
+        "chapterUrl": "href",
+    }
+    toc_url = "https://example.test/book/toc"
+    page = FakeResponse(
+        '<div id="chapterlist"><a href="/">首页</a>'
+        '<a href="1">第一章</a><a href="2">第二章</a>'
+        '<a href="/next">下一页</a></div>'
+    )
+    engine = BookSourceEngine(html_source, session=FakeSession({("GET", toc_url): page}))
+
+    assert engine.get_chapters(toc_url) == [
+        Chapter("第一章", "https://example.test/book/1"),
+        Chapter("第二章", "https://example.test/book/2"),
+    ]
+
+
 def test_static_source_explores_completed_category_and_reuses_download_result(html_source):
     source = dict(html_source)
     source["exploreUrl"] = '[{"title":"完本","url":"/wanben?page={{page}}"}]'

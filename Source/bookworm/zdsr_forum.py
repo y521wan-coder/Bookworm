@@ -197,6 +197,13 @@ def make_page_navigation(page):
         query.append(("page", str(number)))
         return urlunparse(parsed._replace(query=urlencode(query)))
 
+    if is_thread_url(page.url) and current == 1 and last > 1:
+        return (
+            ForumLink("下一页", page_url(2)),
+            ForumLink("到尾页", page_url(last)),
+            ForumLink(f"页数跳转 当前第{current}页 共{last}页", "menu:pagejump"),
+        )
+
     links = [ForumLink("第一页", page_url(1)), ForumLink("到尾页", page_url(last))]
     if current > 1:
         links.append(ForumLink("上一页", page_url(current - 1)))

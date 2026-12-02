@@ -69,9 +69,33 @@ class LibVlcPlayer:
         path = Path(path)
         if not path.is_file():
             return False
-        self.media = self.instance.media_new_path(str(path))
-        self.player.set_media(self.media)
+        return self._set_media(self.instance.media_new_path(str(path)))
+
+    def LoadStream(self, url):
+        from bookworm.radio import stream_url
+
+        url = stream_url(url)
+        if not url:
+            return False
+        media = self.instance.media_new_location(url)
+        if media is not None and url.lower().startswith(("https://", "http://")):
+            media.add_option(":http-user-agent=FeichuanToolbox-Radio/1.0")
+        return self._set_media(media)
+
+    def _set_media(self, media):
+        if media is None:
+            return False
+        self.player.set_media(media)
+        if self.media is not None:
+            self.media.release()
+        self.media = media
         return True
+
+    def decoded_audio(self):
+        stats = self.vlc.MediaStats()
+        if self.media and self.media.get_stats(stats):
+            return stats.decoded_audio
+        return 0
 
     def Play(self):
         return self.player.play() == 0
@@ -114,7 +138,9 @@ class LibVlcPlayer:
         self.closed = True
         self.player.stop()
         self.player.release()
-        self.media = None
+        if self.media is not None:
+            self.media.release()
+            self.media = None
         self.instance.release()
 
 
