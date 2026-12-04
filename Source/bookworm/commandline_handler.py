@@ -23,6 +23,7 @@ class NoSubcommand(Exception):
 
 cmd_args_parser = argparse.ArgumentParser()
 cmd_args_parser.add_argument("--debug", action="store_true", required=False)
+cmd_args_parser.add_argument("--start-in-tray", action="store_true")
 subparsers = cmd_args_parser.add_subparsers(dest="subparser_name")
 
 
@@ -62,6 +63,8 @@ def handle_app_commandline_args():
     default_namespace = DefaultCommandlineArgumentNamespace()
     app.args = args = cmd_args_parser.parse_args(namespace=default_namespace)
     if args.subcommand_cls is not None:
+        # Explicit file launches and other subcommands retain their normal UI.
+        args.start_in_tray = False
         configure_logger(log_file_suffix="commandline")
         log.info("The application is running in command line mode.")
         log.info(f"Received command line arguments:\n{pritty_format(args)}")

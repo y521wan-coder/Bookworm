@@ -45,3 +45,31 @@ def test_wechat_reader_already_running_stays_in_background(monkeypatch):
     monkeypatch.setattr(wechat_reader.subprocess, "Popen", launch)
     wechat_reader.open_wechat_reader(SimpleNamespace())
     launch.assert_not_called()
+
+
+def test_repeat_latest_message_posts_to_running_assistant_without_opening_window(monkeypatch):
+    user32 = wechat_reader.ctypes.windll.user32
+    monkeypatch.setattr(user32, "FindWindowW", Mock(return_value=123))
+    monkeypatch.setattr(user32, "RegisterWindowMessageW", Mock(return_value=0xC123))
+    post = Mock(return_value=True)
+    monkeypatch.setattr(user32, "PostMessageW", post)
+    announce = Mock()
+    monkeypatch.setattr(wechat_reader.speech, "announce", announce)
+
+    assert wechat_reader.repeat_latest_message()
+    user32.RegisterWindowMessageW.assert_called_once_with(wechat_reader.REPEAT_LATEST_MESSAGE_NAME)
+    post.assert_called_once_with(123, 0xC123, 0, 0)
+    announce.assert_not_called()
+
+
+def test_repeat_latest_message_reports_assistant_not_running(monkeypatch):
+    user32 = wechat_reader.ctypes.windll.user32
+    monkeypatch.setattr(user32, "FindWindowW", Mock(return_value=0))
+    post = Mock()
+    monkeypatch.setattr(user32, "PostMessageW", post)
+    announce = Mock()
+    monkeypatch.setattr(wechat_reader.speech, "announce", announce)
+
+    assert not wechat_reader.repeat_latest_message()
+    post.assert_not_called()
+    announce.assert_called_once_with("微信消息朗读助手尚未启动。")

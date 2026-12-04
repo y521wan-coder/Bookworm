@@ -17,9 +17,9 @@ def test_application_has_no_online_update_component_or_entry_point():
     service_names = {service.name for service in BUILTIN_SERVICES}
     spec_text = config_spec.getvalue()
     source_root = Path(__file__).resolve().parents[1] / "bookworm"
-    guide = (source_root / "resources" / "feichuan_guide.txt").read_text(
-        encoding="utf-8-sig"
-    )
+    resources = source_root / "resources"
+    guide_files = [resources / "feichuan_guide.txt", *(resources / "feichuan_guides").glob("*.txt")]
+    guide = "\n".join(path.read_text(encoding="utf-8-sig") for path in guide_files)
 
     assert "otau" not in service_names
     assert "auto_check_for_updates" not in spec_text

@@ -169,15 +169,13 @@ class GlobalHotkeys:
         self.title = title
         self.reserved_provider = reserved_provider
         self._closed = False
-        root = getattr(config.conf, "config", config.conf)
-        root.setdefault(config_section, {})
+        saved = self._settings_section()
         self.ids = _allocate_ids(self.actions)
         self.current = {action: None for action in self.actions}
         self.registered = set()
         self.startup_errors = []
         for action in self.actions:
             view.Bind(wx.EVT_HOTKEY, self._on_hotkey, id=self.ids[action])
-        saved = config.conf[self.config_section]
         for action in self.actions:
             key = saved.get(f"{action}_key", "")
             if not key:
@@ -192,6 +190,11 @@ class GlobalHotkeys:
             except Exception as exc:
                 self.startup_errors.append(f"{self.action_labels[action]}：{exc}")
                 log.warning("Global hotkey unavailable: %s: %s", action, exc)
+
+    def _settings_section(self):
+        # A profile reload during service startup can replace the in-memory config.
+        root = getattr(config.conf, "config", config.conf)
+        return root.setdefault(self.config_section, {})
 
     def _register(self, action, combo):
         if self.view.RegisterHotKey(self.ids[action], combo[0] | MOD_NOREPEAT, key_code(combo[1])):
@@ -219,7 +222,7 @@ class GlobalHotkeys:
         for action, combo in proposed.items():
             validate_hotkey(action, combo, proposed, reserved=self.reserved_provider())
         old = self.current.copy()
-        section = config.conf[self.config_section]
+        section = self._settings_section()
         old_values = dict(section)
         self._unregister()
         try:

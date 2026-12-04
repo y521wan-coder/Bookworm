@@ -2,7 +2,7 @@ using AccessibleVideoToText.Core;
 
 namespace AccessibleVideoToText.App;
 
-public sealed class SettingsDialog : Form
+public sealed class SettingsDialog : ArrowFocusForm
 {
     private readonly ComboBox bitrateCombo = new();
     private readonly RadioButton sourceDirectoryOption = new();

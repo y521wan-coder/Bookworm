@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import inspect
 import math
+import json
+import subprocess
 import sys
 import threading
 import types
@@ -337,12 +339,43 @@ def test_suggested_path_avoids_locale_encoding_of_chinese(tmp_path, monkeypatch)
     monkeypatch.setattr(recorder, "datetime", StrictClock)
     monkeypatch.setattr(recorder, "default_download_folder", lambda: tmp_path)
     assert recorder.suggested_path() == tmp_path / "飞船录音" / "录音-20261129-093000.mp3"
+    assert recorder.suggested_path(mode="screen_mic") == (
+        tmp_path / "飞船录音" / "录屏-20261129-093000.mp4"
+    )
 
 
-def test_microphone_recording_saves_valid_mp3(tmp_path, monkeypatch):
+def test_switching_recording_mode_preserves_name_and_changes_output_format(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from bookworm import recorder_gui
+
+    selected = [2]
+    current_path = [r"D:\讲座\演示.mp3"]
+    device = SimpleNamespace(name="电脑声音", id="loopback")
+    monkeypatch.setattr(recorder_gui, "input_devices", lambda mode: [device])
+    window = SimpleNamespace(
+        mode=SimpleNamespace(GetSelection=lambda: selected[0]),
+        format_label=Mock(),
+        path=SimpleNamespace(GetValue=lambda: current_path[0],
+                             SetValue=lambda value: current_path.__setitem__(0, value)),
+        status=Mock(), device=Mock(), settings={"device_id": "loopback"},
+        _save_settings=Mock(),
+    )
+    recorder_gui.RecorderWindow._mode_changed(window, object())
+    assert current_path[0].endswith("演示.mp4")
+    window.format_label.SetLabel.assert_called_with("保存为 MP4")
+    assert window.device.SetSelection.call_args.args == (0,)
+    selected[0] = 0
+    recorder_gui.RecorderWindow._mode_changed(window, object())
+    assert current_path[0].endswith("演示.mp3")
+    window.format_label.SetLabel.assert_called_with("保存为 MP3")
+
+
+@pytest.mark.parametrize(("mode", "loopback"), [("mic", False), ("system", True)])
+def test_audio_recording_saves_valid_mp3(tmp_path, monkeypatch, mode, loopback):
     class Device:
-        isloopback = False
-        channels = 1
+        isloopback = loopback
+        channels = 2 if loopback else 1
 
         def recorder(self, **_kwargs):
             return self
@@ -355,18 +388,82 @@ def test_microphone_recording_saves_valid_mp3(tmp_path, monkeypatch):
 
         def record(self, numframes):
             samples = np.arange(numframes, dtype=np.float32)
-            return (0.2 * np.sin(2 * math.pi * 440 * samples / recorder.SAMPLE_RATE)).reshape(-1, 1)
+            wave = (0.2 * np.sin(2 * math.pi * 440 * samples / recorder.SAMPLE_RATE)).reshape(-1, 1)
+            return np.repeat(wave, self.channels, axis=1)
 
-    fake = types.SimpleNamespace(get_microphone=lambda *_args, **_kwargs: Device())
+    def get_microphone(_device_id, include_loopback):
+        assert include_loopback is loopback
+        return Device()
+
+    fake = types.SimpleNamespace(get_microphone=get_microphone)
     monkeypatch.setitem(sys.modules, "soundcard", fake)
-    output = tmp_path / "microphone.mp3"
-    session = recorder.RecorderSession("mic", output, 1, device_id="fake")
+    output = tmp_path / f"{mode}.mp3"
+    session = recorder.RecorderSession(mode, output, 1, device_id="fake")
     session.start()
     threading.Timer(0.4, session.stop).start()
     assert session.wait(15)
     assert session.error is None
     assert output.read_bytes()[:3] == b"ID3"
     assert not session.part.exists()
+
+
+@pytest.mark.parametrize(("mode", "loopback"), [
+    ("screen_mic", False), ("screen_system", True),
+])
+def test_screen_recording_saves_video_and_selected_audio_without_paused_gap(
+    tmp_path, monkeypatch, mode, loopback,
+):
+    class Device:
+        isloopback = loopback
+        channels = 2 if loopback else 1
+
+        def recorder(self, **_kwargs):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def record(self, numframes):
+            import time
+
+            time.sleep(numframes / recorder.SAMPLE_RATE)
+            return np.zeros((numframes, self.channels), dtype=np.float32)
+
+    def get_microphone(device_id, include_loopback):
+        assert device_id == "fake"
+        assert include_loopback is loopback
+        return Device()
+
+    monkeypatch.setitem(sys.modules, "soundcard", types.SimpleNamespace(get_microphone=get_microphone))
+    monkeypatch.setattr(recorder, "_screen_video_input_args", lambda: [
+        "-f", "lavfi", "-re", "-i", "testsrc=size=320x240:rate=15",
+    ])
+    output = tmp_path / f"{mode}.mp4"
+    session = recorder.RecorderSession(mode, output, 1, device_id="fake")
+    session.start()
+    threading.Event().wait(1.0)
+    assert session.pause()
+    threading.Event().wait(0.3)
+    assert session.resume()
+    threading.Event().wait(1.0)
+    session.stop()
+    assert session.wait(20)
+    assert session.error is None
+    assert output.is_file() and output.stat().st_size > 0
+    assert not session.part.exists()
+    assert not session._segments_dir.exists()
+
+    probe = subprocess.run(
+        [str(recorder.ffmpeg_path().with_name("ffprobe.exe")), "-v", "error",
+         "-show_entries", "stream=codec_type", "-show_entries", "format=duration",
+         "-of", "json", str(output)], capture_output=True, text=True, check=True,
+    )
+    details = json.loads(probe.stdout)
+    assert {stream["codec_type"] for stream in details["streams"]} == {"video", "audio"}
+    assert 0.8 <= float(details["format"]["duration"]) < 3.0
 
 
 def test_pause_excludes_idle_time_and_resume_preserves_remaining_duration(tmp_path, monkeypatch):
@@ -502,11 +599,13 @@ def test_recorder_hotkey_ids_and_event_dispatch(monkeypatch):
     manager.close()
 
 
-def test_recorder_only_exposes_microphone_and_system_loopback():
+def test_recorder_exposes_audio_and_screen_modes_without_browser_capture():
     from bookworm import recorder_gui
 
-    assert recorder_gui.MODE_VALUES == ("mic", "system")
-    assert recorder_gui.RecorderWindow.MODES == ("麦克风录音", "电脑全部声音内录")
+    assert recorder_gui.MODE_VALUES == ("mic", "system", "screen_system", "screen_mic")
+    assert recorder_gui.RecorderWindow.MODES == (
+        "麦克风录音", "电脑全部声音内录", "电脑全部声音录屏", "麦克风声音录屏",
+    )
     assert recorder_gui.normalize_mode("tab") == "mic"
     init_source = inspect.getsource(recorder_gui.RecorderWindow.__init__)
     assert "self.start_button.Hide()" in init_source

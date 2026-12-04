@@ -48,18 +48,22 @@ def test_windows_process_exclusion_and_file_delivery():
         assert owned
 
 
-def test_duplicate_shortcut_only_shows_notice(monkeypatch):
+@pytest.mark.parametrize("start_in_tray", [False, True])
+def test_duplicate_shortcut_only_shows_notice_for_manual_launch(monkeypatch, start_in_tray):
     from contextlib import nullcontext
     from bookworm import bootstrap
     from bookworm.platforms.win32 import single_instance
 
     monkeypatch.setattr(bootstrap, "handle_app_commandline_args", lambda: None)
     monkeypatch.setattr(bootstrap.appinfo, "command_line_mode", None)
-    monkeypatch.setattr(bootstrap.appinfo, "args", SimpleNamespace(subcommand_cls=None))
+    monkeypatch.setattr(bootstrap.appinfo, "args", SimpleNamespace(subcommand_cls=None, start_in_tray=start_in_tray))
     monkeypatch.setattr(single_instance, "claim_instance", lambda **kw: nullcontext(False))
     notice, gui = Mock(), Mock()
     monkeypatch.setattr(single_instance, "notify_duplicate", notice)
     monkeypatch.setattr(bootstrap, "_run_gui", gui)
     bootstrap.init_app_and_run_main_loop()
-    notice.assert_called_once_with(file_requested=False)
+    if start_in_tray:
+        notice.assert_not_called()
+    else:
+        notice.assert_called_once_with(file_requested=False)
     gui.assert_not_called()

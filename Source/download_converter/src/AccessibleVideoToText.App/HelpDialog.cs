@@ -1,6 +1,6 @@
 namespace AccessibleVideoToText.App;
 
-public sealed class HelpDialog : Form
+public sealed class HelpDialog : ArrowFocusForm
 {
     public HelpDialog(string content)
     {

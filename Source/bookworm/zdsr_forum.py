@@ -8,6 +8,7 @@ import threading
 import time
 import re
 import json
+import weakref
 from pathlib import Path
 from urllib.parse import urlencode
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from bs4 import BeautifulSoup
 from bookworm.logger import logger
 from bookworm import config
 from bookworm.feedback_sounds import play_cue
+from bookworm.gui.accessible_roles import set_reading_role
 
 try:
     import win32cred
@@ -69,6 +71,7 @@ class ForumLink:
     label: str
     url: str
     kind: str = "web"
+    list_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +111,29 @@ def _post_label(post, index, show_floor_labels):
 
 def _show_floor_labels():
     return config.conf is None or config.conf["zdsr_forum"]["show_floor_labels"]
+
+
+def _thread_list_label(row, title):
+    """Add only metadata actually present in a forum thread row."""
+    parts = [title]
+    board = row.select_one(".subject > a.grey")
+    if board is not None:
+        board_name = board.get_text(" ", strip=True).strip("【】[] ")
+        if board_name:
+            parts.append(f"所属{board_name}")
+    counts = row.select_one(".views")
+    if counts is not None:
+        match = re.search(r"([\d,]+)\s*/\s*([\d,]+)", counts.get_text(" ", strip=True))
+        if match:
+            replies, views = (value.replace(",", "") for value in match.groups())
+            parts.extend((f"点击{views}", f"回复{replies}"))
+    author = row.select_one(".username .grey")
+    if author is not None and (name := author.get_text(" ", strip=True)):
+        parts.append(f"作者{name}")
+    posted = row.select_one(".username .small")
+    if posted is not None and (time_label := posted.get_text(" ", strip=True)):
+        parts.append(f"发表于{time_label}")
+    return "，".join(parts)
 
 
 def _find_named_link(label, *pages):
@@ -370,6 +396,15 @@ class ZdsrForumClient:
             url for subject in main.select(".subject:has(.icon-top-3) a.subject_link[href]")
             if (url := cls._same_origin_url(subject["href"], response.url))
         ))
+        thread_labels = {}
+        for row in main.select(".thread"):
+            subject = row.select_one("a.subject_link[href]")
+            if subject is None:
+                continue
+            url = cls._same_origin_url(subject["href"], response.url)
+            if url:
+                title_text = subject.get_text(" ", strip=True)
+                thread_labels[url] = _thread_list_label(row, title_text)
         posts = []
         for post in main.select(".post"):
             heading = post.select_one(".post-meta")
@@ -428,7 +463,7 @@ class ZdsrForumClient:
             if not label:
                 continue
             seen.add(url)
-            links.append(ForumLink(label=label, url=url))
+            links.append(ForumLink(label=label, url=url, list_label=thread_labels.get(url, "")))
         text = main.get_text("\n", strip=True)
         return ForumPage(
             title=title,
@@ -720,6 +755,7 @@ class ZdsrForumDialog(wx.Dialog):
         self.client = client or ZdsrForumClient()
         self._closed = False
         self._operation_id = 0
+        self._loading_from_list = False
         self._history = []
         self._page = None
         self._home_page = None
@@ -804,6 +840,14 @@ class ZdsrForumDialog(wx.Dialog):
         self.page_text.SetName("论坛页面正文")
         self.link_list = wx.ListBox(self.browser_panel, style=wx.LB_SINGLE)
         self.link_list.SetName("论坛项目")
+        # The home menu is a navigation container. Keep its native list items
+        # and keyboard behavior without announcing an extra list role on entry.
+        forum_ref = weakref.ref(self)
+        set_reading_role(
+            self.link_list,
+            lambda: wx.ROLE_SYSTEM_CLIENT if (forum := forum_ref()) and forum._menu_kind == "home"
+            else wx.ROLE_SYSTEM_LIST,
+        )
         browser_sizer.Add(self.link_list, 3, wx.EXPAND | wx.BOTTOM, 8)
         browser_sizer.Add(self.page_text, 2, wx.EXPAND | wx.BOTTOM, 8)
         self.post_link_list = wx.ListBox(self.browser_panel, style=wx.LB_SINGLE)
@@ -883,7 +927,10 @@ class ZdsrForumDialog(wx.Dialog):
         self.status.SetLabel("正在使用已保存的账号自动登录...")
         wx.CallAfter(self._start_login, True)
 
-    def _set_busy(self, busy, message):
+    def _set_busy(self, busy, message, *, keep_list_focus=False):
+        # Disabling the focused native list makes screen readers announce its
+        # container again when the next page selects an item in the same list.
+        self._loading_from_list = busy and keep_list_focus and self.link_list.HasFocus()
         for control in (
             self.username,
             self.password,
@@ -900,10 +947,14 @@ class ZdsrForumDialog(wx.Dialog):
             self.search_button,
             self.menu_button,
         ):
-            control.Enable(not busy)
+            if control is self.link_list:
+                if not self._loading_from_list:
+                    has_items = self._page and (self._page.links or self._page.posts)
+                    control.Enable(not busy and bool(has_items))
+            else:
+                control.Enable(not busy)
         if not busy:
             self.back_button.Enable(self.browser_panel.IsShown())
-            self.link_list.Enable(bool(self._page and (self._page.links or self._page.posts)))
         self.status.SetLabel(message)
 
     def _next_operation(self):
@@ -1012,7 +1063,7 @@ class ZdsrForumDialog(wx.Dialog):
         summary_limit = 256 if self._post_view_mode == "classic" else 120
         show_floor_labels = _show_floor_labels()
         post_labels = [f"{_post_label(post, index, show_floor_labels)}：{post.text[:summary_limit]}" for index, post in enumerate(page.posts)]
-        labels = post_labels + [link.label for link in page.links]
+        labels = post_labels + [link.list_label or link.label for link in page.links]
         if page.posts and is_thread_url(page.url):
             labels.append("回复帖子")
         self.link_list.Set(labels)
@@ -1029,13 +1080,13 @@ class ZdsrForumDialog(wx.Dialog):
         self.Layout()
         self._content_panel.Layout()
         self.browser_panel.Layout()
-        focus_target.SetFocus()
+        if focus_target.IsEnabled() and not focus_target.HasFocus():
+            focus_target.SetFocus()
 
     def _focus_page_content(self):
-        if self._page and self.link_list.GetCount():
-            self.link_list.SetFocus()
-        else:
-            self.page_text.SetFocus()
+        target = self.link_list if self._page and self.link_list.GetCount() else self.page_text
+        if not target.HasFocus():
+            target.SetFocus()
 
     def _show_selected_post(self):
         selected = self.link_list.GetSelection()
@@ -1085,7 +1136,8 @@ class ZdsrForumDialog(wx.Dialog):
             wx.LaunchDefaultBrowser(link.url)
 
     def _on_link_selected(self, _event):
-        self.status.SetLabel("按回车阅读所选内容，退格返回上一层。")
+        if not self._loading_from_list:
+            self.status.SetLabel("按回车阅读所选内容，退格返回上一层。")
 
     def _on_link_key_down(self, event):
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
@@ -1096,6 +1148,9 @@ class ZdsrForumDialog(wx.Dialog):
     def _on_dialog_key(self, event):
         key = event.GetKeyCode()
         modifiers = event.GetModifiers()
+        if (self._loading_from_list and self.link_list.HasFocus()
+                and key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)):
+            return
         if (self.browser_panel.IsShown() and self._reading_full_post
                 and wx.Window.FindFocus() == self.page_text
                 and key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)
@@ -1195,6 +1250,8 @@ class ZdsrForumDialog(wx.Dialog):
         wx.MessageBox(str(error), "播放帖子音乐", wx.OK | wx.ICON_ERROR, self)
 
     def _on_open_link(self, _event):
+        if self._loading_from_list:
+            return
         selected = self.link_list.GetSelection()
         if self._page is None or selected == wx.NOT_FOUND:
             return
@@ -1234,7 +1291,7 @@ class ZdsrForumDialog(wx.Dialog):
     def _load_page(self, url, add_history, menu_kind=None):
         operation_id = self._next_operation()
         previous = (self._page, self._menu_kind, self.link_list.GetSelection())
-        self._set_busy(True, "正在读取争渡论坛页面...")
+        self._set_busy(True, "正在读取争渡论坛页面...", keep_list_focus=True)
 
         def worker():
             try:
@@ -1579,6 +1636,8 @@ class ZdsrForumDialog(wx.Dialog):
         wx.MessageBox(str(error), "争渡论坛", wx.OK | wx.ICON_ERROR, self)
 
     def _on_list_context_menu(self, _event):
+        if self._loading_from_list:
+            return
         selected = self.link_list.GetSelection()
         if selected == wx.NOT_FOUND or self._page is None:
             return
@@ -1834,10 +1893,15 @@ class ZdsrForumDialog(wx.Dialog):
         self.Layout()
         self.username.SetFocus()
 
-    def _on_close(self, _event):
+    def _on_close(self, event):
+        from bookworm.background_window import forget, hide_to_tray
+
+        if isinstance(event, wx.CloseEvent) and event.CanVeto() and hide_to_tray(self, event):
+            return
         self._closed = True
         self._next_operation()
         self.client.close()
+        forget(self)
         if self.IsModal():
             self.EndModal(wx.ID_CLOSE)
         else:
@@ -1853,9 +1917,11 @@ def open_forum(view):
             icon=wx.ICON_ERROR,
         )
         return False
-    dialog = ZdsrForumDialog(view)
-    try:
-        dialog.ShowModal()
-    finally:
-        dialog.Destroy()
+    from bookworm.background_window import is_alive
+
+    dialog = getattr(view, "_forum_window", None)
+    if not is_alive(dialog):
+        dialog = view._forum_window = ZdsrForumDialog(view)
+    dialog.Show()
+    dialog.Raise()
     return True

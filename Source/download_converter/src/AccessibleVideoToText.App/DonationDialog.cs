@@ -1,6 +1,6 @@
 namespace AccessibleVideoToText.App;
 
-public sealed class DonationDialog : Form
+public sealed class DonationDialog : ArrowFocusForm
 {
     public DonationDialog(string imagePath)
     {

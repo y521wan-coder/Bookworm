@@ -7,7 +7,7 @@ public enum TaskCloseChoice
     ReturnToSoftware
 }
 
-public sealed class TrayExitDialog : Form
+public sealed class TrayExitDialog : ArrowFocusForm
 {
     public TaskCloseChoice Choice { get; private set; } = TaskCloseChoice.ReturnToSoftware;
 

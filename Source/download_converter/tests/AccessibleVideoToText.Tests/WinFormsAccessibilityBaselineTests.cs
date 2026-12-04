@@ -253,7 +253,7 @@ public sealed class WinFormsAccessibilityBaselineTests
     }
 
     [TestMethod]
-    public void CompletedState_DisablesCancelAndDoesNotBlockIdleClose()
+    public void CompletedState_DisablesCancelAndHidesIdleWindowToTray()
     {
         RunInSta(() =>
         {
@@ -283,7 +283,7 @@ public sealed class WinFormsAccessibilityBaselineTests
 
             var closing = new FormClosingEventArgs(CloseReason.UserClosing, cancel: false);
             handleClosing.Invoke(form, [form, closing]);
-            Assert.IsFalse(closing.Cancel, "空闲或已完成状态下 Alt+F4/关闭必须直接退出。 ");
+            Assert.IsTrue(closing.Cancel, "空闲或已完成状态下 Alt+F4 应转入托盘，退出由菜单完成。 ");
         });
     }
 

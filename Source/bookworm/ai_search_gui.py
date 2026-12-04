@@ -9,6 +9,7 @@ import wx
 
 from bookworm import ai_search, feedback_sounds, speech
 from bookworm.ai_conversations import Attachment, Conversations
+from bookworm.background_window import forget, hide_to_tray, is_alive
 
 
 _request_lock = threading.Lock()
@@ -104,9 +105,7 @@ class AiSearchDialog(wx.Dialog):
         self.question = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_RICH2)
         self.question.SetMaxLength(0x7ffffffe)
         self.question.SetName("向 DeepSeek 搜索的问题")
-        search_row.Add(self.question, 1, wx.RIGHT, 8)
-        self.search_button = wx.Button(panel, label="搜索")
-        search_row.Add(self.search_button)
+        search_row.Add(self.question, 1)
         outer.Add(search_row, 1, wx.EXPAND | wx.ALL, 10)
         self.mode = wx.StaticText(panel)
         outer.Add(self.mode, 0, wx.EXPAND | wx.LEFT, 10)
@@ -124,12 +123,11 @@ class AiSearchDialog(wx.Dialog):
         close = wx.Button(panel, wx.ID_CLOSE, "关闭")
         outer.Add(close, 0, wx.ALIGN_RIGHT | wx.RIGHT | wx.BOTTOM, 10)
         panel.SetSizer(outer)
-        self.Bind(wx.EVT_BUTTON, self._search, self.search_button)
         self.question.Bind(wx.EVT_TEXT_PASTE, self._on_paste)
-        self.Bind(wx.EVT_BUTTON, lambda event: self.Close(), close)
+        self.Bind(wx.EVT_BUTTON, self._on_close, close)
         self.Bind(wx.EVT_CLOSE, self._on_close)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
-        for control in (self.question, self.search_button, self.balance):
+        for control in (self.question, self.balance):
             control.Bind(wx.EVT_CONTEXT_MENU, self._show_menu)
         self.Bind(wx.EVT_CONTEXT_MENU, self._show_menu)
         self.balance.Bind(wx.EVT_SET_FOCUS, self._on_balance_focus)
@@ -325,7 +323,6 @@ class AiSearchDialog(wx.Dialog):
         if not _request_lock.acquire(blocking=False):
             return
         self.busy = True
-        self.search_button.Disable()
         self.status.SetLabel("正在清理云端附件")
 
         def worker():
@@ -346,7 +343,6 @@ class AiSearchDialog(wx.Dialog):
         if self._closing:
             return
         self.busy = False
-        self.search_button.Enable()
         self.status.SetLabel(message)
         speech.announce(message, urgent=True)
 
@@ -435,7 +431,6 @@ class AiSearchDialog(wx.Dialog):
             return
         self.busy = True
         self.question.SetEditable(False)
-        self.search_button.Enable(False)
         self.SetTitle("AI 大模型搜索 - 任务正在处理")
         self.status.SetLabel("任务正在处理")
 
@@ -473,7 +468,6 @@ class AiSearchDialog(wx.Dialog):
                 return
             self.busy = False
             self.question.SetEditable(True)
-            self.search_button.Enable(True)
             self.SetTitle("AI 大模型搜索")
             if error:
                 feedback_sounds.play_cue("ai_timeout" if timed_out else "task_failure")
@@ -535,9 +529,12 @@ class AiSearchDialog(wx.Dialog):
                 return
         event.Skip()
 
-    def _on_close(self, _event):
+    def _on_close(self, event):
+        if isinstance(event, wx.CloseEvent) and event.CanVeto() and hide_to_tray(self, event):
+            return
         self._closing = True
         self._balance_request_id += 1
+        forget(self)
         if self.IsModal():
             self.EndModal(wx.ID_CLOSE)
         else:
@@ -545,8 +542,9 @@ class AiSearchDialog(wx.Dialog):
 
 
 def open_ai_search(parent):
-    dialog = AiSearchDialog(parent)
-    try:
-        dialog.ShowModal()
-    finally:
-        dialog.Destroy()
+    dialog = getattr(parent, "_ai_search_window", None)
+    if not is_alive(dialog):
+        dialog = parent._ai_search_window = AiSearchDialog(parent)
+    dialog.Show()
+    dialog.Raise()
+    return dialog

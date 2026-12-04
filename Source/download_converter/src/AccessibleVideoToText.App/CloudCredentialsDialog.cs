@@ -2,7 +2,7 @@ using AccessibleVideoToText.Core;
 
 namespace AccessibleVideoToText.App;
 
-public sealed class CloudCredentialsDialog : Form
+public sealed class CloudCredentialsDialog : ArrowFocusForm
 {
     private readonly TextBox appIdBox = new();
     private readonly TextBox secretIdBox = new();

@@ -9,6 +9,7 @@ import wx.adv
 from bookworm import app, config, speech
 from bookworm import download_converter, lanzou_cloud, wechat_reader
 from bookworm.concurrency import CancellationToken
+from bookworm.global_hotkeys import GlobalHotkeys, key_code, reserved_shortcuts
 from bookworm.document import (
     ArchiveContainsMultipleDocuments,
     ArchiveContainsNoDocumentsError,
@@ -20,7 +21,7 @@ from bookworm.gui.browseable_message import browseable_message
 from bookworm.gui.components import AsyncSnakDialog, TocTreeManager
 from bookworm.gui.contentview_ctrl import ContentViewCtrl
 from bookworm.logger import logger
-from bookworm.paths import app_path, fonts_path, resources_path
+from bookworm.paths import app_path, fonts_path
 from bookworm.reader import (
     DecryptionRequired,
     EBookReader,
@@ -54,11 +55,27 @@ from .state import StateProvider
 
 log = logger.getChild(__name__)
 
-HOME_ITEMS = (
-    "电子书", "争渡论坛", "有声音乐", "微信消息朗读", "下载工具",
-    "蓝奏云", "录音机", "DeepSeek搜索", "设置", "退出",
-)
+HOME_ACTION_LABELS = {
+    "ebooks": "电子书", "forum": "争渡论坛", "music": "有声音乐",
+    "wechat": "微信消息朗读", "downloads": "下载工具", "lanzou": "蓝奏云",
+    "recorder": "录音机", "deepseek": "DeepSeek搜索", "settings": "设置", "exit": "退出",
+}
+HOME_ACTIONS = tuple(HOME_ACTION_LABELS)
+HOME_ITEMS = tuple(HOME_ACTION_LABELS.values())
 EBOOK_ITEMS = ("打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...")
+
+
+def _home_reserved_shortcuts():
+    # These local shortcuts are handled by controls rather than the menu accelerators.
+    reserved = reserved_shortcuts()
+    controls = {
+        wx.MOD_ALT: ("F4", "Home", "End", "PageUp", "PageDown", "Up", "Down", "Z", "S", "M", "X"),
+        wx.MOD_CONTROL: ("A", "C", "V", "X", "Y", "Z", "U", "D", "0", "-", "=", "Enter"),
+        wx.MOD_SHIFT: ("F10", "Enter", "Tab"),
+    }
+    for modifiers, keys in controls.items():
+        reserved.update((modifiers, key_code(key)) for key in keys)
+    return reserved
 
 # Style to wx TextCtrl Styles
 STYLE_TO_WX_TEXT_ATTR_STYLES = {
@@ -319,8 +336,23 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self.set_status(self._no_open_book_status)
         StateProvider.__init__(self)
         MenubarProvider.__init__(self)
+        self._setup_global_hotkeys()
+
+    def _setup_global_hotkeys(self):
         from bookworm.recorder_hotkeys import RecorderHotkeys
+
         self._recorder_hotkeys = RecorderHotkeys(self)
+        self._home_hotkeys = GlobalHotkeys(
+            self, config_section="home_hotkeys", actions=HOME_ACTION_LABELS,
+            handlers={action: partial(self._on_home_hotkey, action) for action in HOME_ACTIONS},
+            title="首页功能", reserved_provider=_home_reserved_shortcuts,
+        )
+        self._feature_hotkeys = GlobalHotkeys(
+            self, config_section="feature_hotkeys",
+            actions={"wechat_repeat_latest": "微信消息最新一条重新朗读一下"},
+            handlers={"wechat_repeat_latest": wechat_reader.repeat_latest_message},
+            title="功能细节", reserved_provider=_home_reserved_shortcuts,
+        )
 
     def show_home(self):
         self.readerPanel.Hide()
@@ -351,29 +383,73 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             self.SetMenuBar(self.menuBar)
         self.mainPanel.Layout()
 
+    def _open_home_action(self, action, event=None):
+        handlers = {
+            "ebooks": self._show_ebook_items,
+            "forum": self.fileMenu.onOpenZdsrForum,
+            "music": self.fileMenu.onOpenAudioMusic,
+            "wechat": lambda _: wechat_reader.open_wechat_reader(self),
+            "downloads": lambda _: download_converter.open_download_converter(self),
+            "lanzou": lambda _: lanzou_cloud.open_lanzou_cloud(self),
+            "recorder": self._open_recorder,
+            "deepseek": self._open_ai_search,
+            "settings": self.fileMenu.onPreferences,
+            "exit": lambda _: self.request_exit(),
+        }
+        handlers[action](event)
+
+    def _open_ebook_item(self, index, event=None):
+        actions = (self.fileMenu.onOpenEBook, self.fileMenu.onOpenChapterFolder,
+                   self.fileMenu.onSearchDownloadBooks)
+        actions[index](event)
+
     def on_home_action(self, event):
-        if self._home_section == "ebooks":
-            actions = (
-                self.fileMenu.onOpenEBook,
-                self.fileMenu.onOpenChapterFolder,
-                self.fileMenu.onSearchDownloadBooks,
-            )
-        else:
-            actions = (
-                self._show_ebook_items,
-                self.fileMenu.onOpenZdsrForum,
-                self.fileMenu.onOpenAudioMusic,
-                lambda _: wechat_reader.open_wechat_reader(self),
-                lambda _: download_converter.open_download_converter(self),
-                lambda _: lanzou_cloud.open_lanzou_cloud(self),
-                self._open_recorder,
-                self._open_ai_search,
-                self.fileMenu.onPreferences,
-                lambda _: self.request_exit(),
-            )
         index = self.homeList.GetSelection()
-        if 0 <= index < len(actions):
-            actions[index](event)
+        if self._home_section == "ebooks":
+            if 0 <= index < len(EBOOK_ITEMS):
+                self._open_ebook_item(index, event)
+        elif 0 <= index < len(HOME_ACTIONS):
+            self._open_home_action(HOME_ACTIONS[index], event)
+
+    def _on_ebook_context_menu(self, event):
+        if self._home_section != "ebooks" or self.homeList.GetSelection() != 2:
+            event.Skip()
+            return
+        menu = wx.Menu()
+        favorites_item = menu.Append(wx.ID_ANY, "电子书收藏")
+        menu.Bind(wx.EVT_MENU, self.fileMenu.onOpenBookFavorites, favorites_item)
+        self.homeList.PopupMenu(menu)
+        menu.Destroy()
+
+    def _on_home_hotkey(self, action):
+        if self._really_exiting:
+            return
+        self._home_alt_pressed = False
+        if action in ("wechat", "downloads", "lanzou"):
+            self._open_home_action(action)
+            return
+        # A modal owner must not be destroyed or used to open a duplicate dialog.
+        for window in wx.GetTopLevelWindows():
+            if isinstance(window, wx.Dialog) and window.IsModal() and window.IsEnabled():
+                if window.IsIconized():
+                    window.Iconize(False)
+                window.Raise()
+                return
+        if not self.IsEnabled():
+            return
+        if action != "exit":
+            if self.IsIconized():
+                self.Iconize(False)
+            self.restore_from_tray()
+        if action == "ebooks" and not self.homeList.IsShown():
+            # Keep the open reader (including its selection and reading position) in place.
+            with wx.SingleChoiceDialog(self, "选择电子书功能", "电子书", EBOOK_ITEMS) as dialog:
+                if dialog.ShowModal() != wx.ID_OK:
+                    return
+                index = dialog.GetSelection()
+            self._open_ebook_item(index)
+            return
+        self._open_home_action(action)
 
     def _open_recorder(self, _event):
         try:
@@ -427,8 +503,32 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         menu.Bind(wx.EVT_MENU, self._show_user_guide, guide)
         sounds_item = menu.Append(wx.ID_ANY, "音效文件导入修改")
         menu.Bind(wx.EVT_MENU, self._show_sound_effects, sounds_item)
+        hotkeys_item = menu.Append(wx.ID_ANY, "首页功能全局快捷键设置")
+        menu.Bind(wx.EVT_MENU, self._show_home_hotkey_settings, hotkeys_item)
+        feature_hotkeys_item = menu.Append(wx.ID_ANY, "功能细节全局热键设置")
+        menu.Bind(wx.EVT_MENU, self._show_feature_hotkey_settings, feature_hotkeys_item)
         self.homeList.PopupMenu(menu)
         menu.Destroy()
+
+    def _show_home_hotkey_settings(self, _event):
+        from bookworm.global_hotkeys_gui import GlobalHotkeySettingsDialog
+
+        if self._home_hotkeys.startup_errors:
+            wx.MessageBox("以下快捷键未能注册，请重新设置。\n" + "\n".join(self._home_hotkeys.startup_errors),
+                          "首页功能全局快捷键", wx.OK | wx.ICON_WARNING, self)
+        with GlobalHotkeySettingsDialog(self, self._home_hotkeys) as dialog:
+            dialog.ShowModal()
+        self.homeList.SetFocus()
+
+    def _show_feature_hotkey_settings(self, _event):
+        from bookworm.global_hotkeys_gui import GlobalHotkeySettingsDialog
+
+        if self._feature_hotkeys.startup_errors:
+            wx.MessageBox("以下快捷键未能注册，请重新设置。\n" + "\n".join(self._feature_hotkeys.startup_errors),
+                          "功能细节全局热键", wx.OK | wx.ICON_WARNING, self)
+        with GlobalHotkeySettingsDialog(self, self._feature_hotkeys) as dialog:
+            dialog.ShowModal()
+        self.homeList.SetFocus()
 
     def _show_sound_effects(self, _event):
         from bookworm.feedback_sounds_gui import SoundEffectsDialog
@@ -438,23 +538,9 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self.homeList.SetFocus()
 
     def _show_user_guide(self, _event):
-        guide = resources_path("feichuan_guide.txt").read_text(encoding="utf-8-sig")
-        dialog = wx.Dialog(self, title=f"{app.display_name}使用说明", size=wx.Size(760, 600),
-                           style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
-        try:
-            layout = wx.BoxSizer(wx.VERTICAL)
-            content = wx.TextCtrl(dialog, value=guide,
-                                  style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
-            content.SetName(f"{app.display_name}使用说明正文")
-            layout.Add(content, 1, wx.EXPAND | wx.ALL, 10)
-            close = wx.Button(dialog, wx.ID_CLOSE, "关闭")
-            layout.Add(close, 0, wx.ALIGN_RIGHT | wx.RIGHT | wx.BOTTOM, 10)
-            close.Bind(wx.EVT_BUTTON, lambda event: dialog.EndModal(wx.ID_CLOSE))
-            dialog.SetSizer(layout)
-            content.SetFocus()
-            dialog.ShowModal()
-        finally:
-            dialog.Destroy()
+        from bookworm.gui.guide_browser import open_user_guide
+
+        open_user_guide(self)
 
     def on_key_press_local(self, event: wx.KeyEvent):
         """Handles local (in-focus) key presses via EVT_CHAR_HOOK."""
@@ -508,6 +594,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self._home_section = "home"
         self._home_alt_pressed = False
         self.homeList.Bind(wx.EVT_LISTBOX_DCLICK, self.on_home_action)
+        self.homeList.Bind(wx.EVT_CONTEXT_MENU, self._on_ebook_context_menu)
         self.homeList.Bind(wx.EVT_CHAR_HOOK, self._on_home_key)
         self.homeList.Bind(wx.EVT_KEY_DOWN, self._on_home_key_down)
         self.homeList.Bind(wx.EVT_KEY_UP, self._on_home_key_up)
@@ -593,8 +680,7 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self._set_menu_accelerators()
         if not config.conf["appearance"]["show_application_toolbar"]:
             self.toolbar.Hide()
-        if config.conf["appearance"]["start_maximized"]:
-            self.Maximize()
+        self._maximize_on_first_show = config.conf["appearance"]["start_maximized"]
         # XXX sent explicitly to disable items upon startup
         reader_book_unloaded.send(self.reader)
         self.show_home()

@@ -88,6 +88,9 @@ _OUTPUT_NAMES = {
 }
 _SPACE_RE = re.compile(r"[\t\f\v ]+")
 _BLANK_LINES_RE = re.compile(r"\n{3,}")
+_LATEST_SITE_URL = r"最新网址\s*[:：]\s*(?:https?://)?(?:www\.)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?::\d+)?(?:/[a-z0-9._~%!$&'()*+,;=:@/?#-]*)?"
+_CHAPTER_START_SITE_RE = re.compile(r"^\s*" + _LATEST_SITE_URL + r"\s*", re.IGNORECASE)
+_CHAPTER_END_SITE_RE = re.compile(r"\s*" + _LATEST_SITE_URL + r"\s*$", re.IGNORECASE)
 _TEMPLATE_RE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _TRAILING_INDEX_RE = re.compile(r"^(.*)\.(-?\d+)$")
 _EXCLUDED_INDICES_RE = re.compile(r"(?<!\\)!(-?\d+(?::-?\d+)*)$")
@@ -265,6 +268,13 @@ def _clean_text(value: object) -> str:
     text = html.unescape(str(value or "")).replace("\r\n", "\n").replace("\r", "\n")
     text = "\n".join(_SPACE_RE.sub(" ", line).strip() for line in text.split("\n"))
     return _BLANK_LINES_RE.sub("\n\n", text).strip()
+
+
+def _strip_chapter_edge_site_urls(content: str) -> str:
+    """Remove a site's update-address notice only at a chapter's edges."""
+    content = _CHAPTER_START_SITE_RE.sub("", content, count=1)
+    content = _CHAPTER_END_SITE_RE.sub("", content, count=1)
+    return content.strip()
 
 
 def _html_to_text(value: str) -> str:
@@ -780,7 +790,7 @@ class BookSourceEngine:
             if rules.get("nextContentUrl"):
                 raw_next = _extract_optional_text(document, rules["nextContentUrl"])
             next_url = self._absolute_url(raw_next.splitlines()[0], spec.url) if raw_next else ""
-        return _clean_text("\n\n".join(pages))
+        return _strip_chapter_edge_site_urls(_clean_text("\n\n".join(pages)))
 
     def download(
         self,

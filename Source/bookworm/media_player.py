@@ -10,6 +10,8 @@ from pathlib import Path
 
 import wx
 
+from bookworm.background_window import forget, hide_to_tray, toolbox_window
+
 
 def engine_directory() -> Path:
     if getattr(sys, "frozen", False):
@@ -145,31 +147,53 @@ class LibVlcPlayer:
 
 
 class MediaPlayerDialog(wx.Dialog):
-    """Single-file player for online music and forum attachments."""
+    """Shared player for local files, online music, and attachments."""
 
-    def __init__(self, parent, path, title="内置播放器", next_track=None):
+    def __init__(self, parent, path, title="内置播放器", next_track=None, pause_after_minutes=None):
         super().__init__(parent, title=title, size=(530, 125))
         self.path = Path(path)
         self.next_track = next_track
+        self._pause_timer = None
+        self._timed_out = False
         self.player = LibVlcPlayer(self._finished, self._failed)
         self.jump_seconds = 10
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
         self.status = wx.StaticText(panel, label=f"正在播放：{self.path.name}")
+        self.status.SetCanFocus(True)
+        self.status.SetName("播放状态与键盘控制")
         layout.Add(self.status, 0, wx.EXPAND | wx.ALL, 12)
-        close = wx.Button(panel, wx.ID_CLOSE, "关闭播放器")
-        layout.Add(close, 0, wx.ALIGN_RIGHT | wx.ALL, 12)
         panel.SetSizer(layout)
         outer = wx.BoxSizer(wx.VERTICAL)
         outer.Add(panel, 1, wx.EXPAND)
         self.SetSizer(outer)
         self.Bind(wx.EVT_CHAR_HOOK, self._key)
-        close.Bind(wx.EVT_CONTEXT_MENU, self._menu)
-        close.Bind(wx.EVT_BUTTON, lambda event: self.Close())
+        self.status.Bind(wx.EVT_CONTEXT_MENU, self._menu)
         self.Bind(wx.EVT_CLOSE, self._close)
         if not self.player.Load(self.path) or not self.player.Play():
             self.status.SetLabel("无法播放此文件。")
-        close.SetFocus()
+        elif pause_after_minutes is not None:
+            self._pause_timer = wx.CallLater(pause_after_minutes * 60_000, self._pause_at_limit)
+        self.status.SetFocusFromKbd()
+
+    def focus_background_controls(self):
+        """Put tray restores back on the control that owns playback shortcuts."""
+        if not self.IsBeingDeleted():
+            self.status.SetFocusFromKbd()
+
+    def _stop_pause_timer(self):
+        if self._pause_timer is not None:
+            self._pause_timer.Stop()
+            self._pause_timer = None
+
+    def _pause_at_limit(self):
+        if self.player.closed:
+            return
+        self._pause_timer = None
+        self._timed_out = True
+        self.next_track = None
+        self.player.Pause()
+        self.status.SetLabel("定时播放时长已到，已暂停。")
 
     def _key(self, event):
         if event.HasAnyModifiers():
@@ -181,21 +205,16 @@ class MediaPlayerDialog(wx.Dialog):
             if isinstance(focused, wx.TextCtrl) and focused.IsEditable():
                 event.Skip()
                 return
-            self.Close()
+            self._stop_and_close()
         elif key == wx.WXK_UP:
-            self.status.SetLabel(f"音量 {self.player.volume_change(5)}%")
+            self._change_volume(5)
         elif key == wx.WXK_DOWN:
-            self.status.SetLabel(f"音量 {self.player.volume_change(-5)}%")
+            self._change_volume(-5)
         elif key in (wx.WXK_LEFT, wx.WXK_RIGHT):
             seconds = self.player.seek(-self.jump_seconds if key == wx.WXK_LEFT else self.jump_seconds)
             self.status.SetLabel("正在缓冲。" if seconds is None else f"播放位置 {seconds // 60} 分 {seconds % 60} 秒")
         elif key == wx.WXK_SPACE:
-            if self.player.GetState() == self.player.vlc.State.Paused:
-                self.player.Resume()
-                self.status.SetLabel("继续播放。")
-            else:
-                self.player.Pause()
-                self.status.SetLabel("播放已暂停。")
+            self._toggle_pause()
         elif key == wx.WXK_MENU or (key == wx.WXK_F10 and event.ShiftDown()):
             self._menu(event)
         else:
@@ -203,6 +222,13 @@ class MediaPlayerDialog(wx.Dialog):
 
     def _menu(self, _event):
         menu = wx.Menu()
+        paused = self.player.GetState() == self.player.vlc.State.Paused
+        toggle = menu.Append(wx.ID_ANY, "继续播放" if paused else "暂停播放")
+        menu.Bind(wx.EVT_MENU, lambda event: self._toggle_pause(), toggle)
+        for label, amount in (("音量增加", 5), ("音量减小", -5)):
+            item = menu.Append(wx.ID_ANY, label)
+            menu.Bind(wx.EVT_MENU, lambda event, value=amount: self._change_volume(value), item)
+        menu.AppendSeparator()
         for label, rate in (("0.75 倍速", .75), ("正常速度", 1.0), ("1.25 倍速", 1.25), ("1.5 倍速", 1.5), ("2 倍速", 2.0)):
             item = menu.Append(wx.ID_ANY, label)
             menu.Bind(wx.EVT_MENU, lambda event, value=rate: self._rate(value), item)
@@ -210,8 +236,22 @@ class MediaPlayerDialog(wx.Dialog):
         for seconds in (5, 10, 30, 60):
             item = menu.Append(wx.ID_ANY, f"左右键跳播 {seconds} 秒")
             menu.Bind(wx.EVT_MENU, lambda event, value=seconds: self._jump(value), item)
+        menu.AppendSeparator()
+        close = menu.Append(wx.ID_ANY, "停止并关闭播放器")
+        menu.Bind(wx.EVT_MENU, lambda event: self._stop_and_close(), close)
         self.PopupMenu(menu)
         menu.Destroy()
+
+    def _toggle_pause(self):
+        if self.player.GetState() == self.player.vlc.State.Paused:
+            self.player.Resume()
+            self.status.SetLabel("继续播放。")
+        else:
+            self.player.Pause()
+            self.status.SetLabel("播放已暂停。")
+
+    def _change_volume(self, amount):
+        self.status.SetLabel(f"音量 {self.player.volume_change(amount)}%")
 
     def _rate(self, value):
         self.status.SetLabel(f"播放速度 {value} 倍。" if self.player.set_rate(value) else "无法调整播放速度。")
@@ -221,7 +261,10 @@ class MediaPlayerDialog(wx.Dialog):
         self.status.SetLabel(f"左右键跳播 {value} 秒。")
 
     def _finished(self):
+        if self._timed_out:
+            return
         if self.next_track is None:
+            self._stop_pause_timer()
             self.status.SetLabel("播放结束。")
             return
         self.status.SetLabel("正在加载下一首...")
@@ -235,29 +278,48 @@ class MediaPlayerDialog(wx.Dialog):
         threading.Thread(target=load_next, daemon=True).start()
 
     def _play_next(self, path, error):
-        if self.player.closed:
+        if self.player.closed or self._timed_out:
             return
         if error:
+            self._stop_pause_timer()
             self.status.SetLabel(f"下一首加载失败：{error}")
         elif path is None:
+            self._stop_pause_timer()
             self.status.SetLabel("歌单播放结束。")
         elif self.player.Load(path) and self.player.Play():
             self.path = Path(path)
             self.status.SetLabel(f"正在播放：{self.path.name}")
         else:
+            self._stop_pause_timer()
             self.status.SetLabel("下一首播放失败。")
 
     def _failed(self):
+        self._stop_pause_timer()
         self.status.SetLabel("播放失败，请检查文件格式。")
 
     def _close(self, event):
+        if event.CanVeto() and hide_to_tray(self, event):
+            return
+        self._stop_pause_timer()
         self.player.close()
+        forget(self)
         event.Skip()
 
+    def _stop_and_close(self, event=None):
+        self._stop_pause_timer()
+        self.player.close()
+        forget(self)
+        self.Destroy()
 
-def open_media_player(parent, path, title="内置播放器", next_track=None):
+
+def open_media_player(parent, path, title="内置播放器", next_track=None, pause_after_minutes=None):
     try:
-        with MediaPlayerDialog(parent, path, title, next_track=next_track) as dialog:
-            dialog.ShowModal()
+        owner = toolbox_window(parent)
+        dialog = MediaPlayerDialog(owner or parent, path, title, next_track=next_track,
+                                   pause_after_minutes=pause_after_minutes)
+        dialog.Show()
+        dialog.Raise()
+        wx.CallAfter(dialog.focus_background_controls)
+        return dialog
     except (OSError, RuntimeError) as exc:
         wx.MessageBox(str(exc), title, wx.OK | wx.ICON_ERROR, parent)

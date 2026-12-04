@@ -9,6 +9,7 @@ from babel import Locale
 
 from bookworm import radio, speech
 from bookworm.media_player import LibVlcPlayer
+from bookworm.background_window import forget, hide_to_tray
 
 
 DISPLAY_BATCH_SIZE = 5
@@ -48,9 +49,8 @@ class RadioDialog(wx.Dialog):
         layout.Add(self.play_status, 0, wx.EXPAND | wx.ALL, 8)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
         play = wx.Button(panel, label="收听所选电台")
-        stop = wx.Button(panel, label="停止播放")
         close = wx.Button(panel, wx.ID_CLOSE, "关闭")
-        for button in (play, stop, close):
+        for button in (play, close):
             buttons.Add(button, 0, wx.RIGHT, 6)
         layout.Add(buttons, 0, wx.ALL, 8)
         panel.SetSizer(layout)
@@ -65,8 +65,8 @@ class RadioDialog(wx.Dialog):
         self.results.Bind(wx.EVT_LISTBOX_DCLICK, self._play)
         self.Bind(wx.EVT_CHAR_HOOK, self._key)
         play.Bind(wx.EVT_BUTTON, self._play)
-        stop.Bind(wx.EVT_BUTTON, self._stop)
-        close.Bind(wx.EVT_BUTTON, lambda event: self.EndModal(wx.ID_CLOSE))
+        close.Bind(wx.EVT_BUTTON, self._really_close)
+        self.Bind(wx.EVT_CLOSE, self._on_close)
         self.keyword.SetFocus()
         self._scope_changed(None)
         self.CentreOnParent()
@@ -205,7 +205,7 @@ class RadioDialog(wx.Dialog):
                 self._play(event)
                 return
             if event.GetKeyCode() == wx.WXK_BACK:
-                self.EndModal(wx.ID_CLOSE)
+                self._really_close()
                 return
         event.Skip()
 
@@ -224,7 +224,7 @@ class RadioDialog(wx.Dialog):
     def _toggle_playback(self):
         if self.current is not None:
             self.suspended_station = self.current
-            self._stop(None)
+            self._stop()
             self.play_status.SetLabel("")
         elif self.suspended_station is not None:
             station = self.suspended_station
@@ -232,7 +232,7 @@ class RadioDialog(wx.Dialog):
             self._play_station(station, count_listen=False)
 
     def _play_station(self, station, *, count_listen=True):
-        self._stop(None)
+        self._stop()
         try:
             if self.player is None:
                 self.player = LibVlcPlayer()
@@ -309,18 +309,29 @@ class RadioDialog(wx.Dialog):
             self.player.Stop()
             self._try_route()
 
-    def _stop(self, event):
+    def _stop(self):
         self.timer.Stop()
         self.play_id += 1
         self.current = None
         if self.player is not None:
             self.player.Stop()
-        if event is not None:
-            self.suspended_station = None
-            self._report("已停止播放。")
 
     def shutdown(self):
+        if self.closed:
+            return
         self.closed = True
         self.timer.Stop()
         if self.player is not None:
             self.player.close()
+
+    def _on_close(self, event):
+        if event.CanVeto() and hide_to_tray(self, event):
+            return
+        self.shutdown()
+        forget(self)
+        event.Skip()
+
+    def _really_close(self, event=None):
+        self.shutdown()
+        forget(self)
+        self.Destroy()

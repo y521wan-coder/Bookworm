@@ -16,6 +16,7 @@ import wx.adv
 from slugify import slugify
 
 from bookworm import app, config, paths, qread, speech
+from bookworm.background_window import is_alive
 from bookworm.commandline_handler import run_subcommand_in_a_new_process
 from bookworm.concurrency import call_threaded, process_worker
 from bookworm.document import READING_MODE_LABELS
@@ -58,6 +59,9 @@ class BookwormTrayIcon(wx.adv.TaskBarIcon):
     def CreatePopupMenu(self):
         menu = wx.Menu()
         menu.Append(self.open_id, f"打开{app.display_name}主窗口")
+        for window in self.window.background_windows():
+            item = menu.Append(wx.ID_ANY, f"打开{window.GetTitle()}")
+            menu.Bind(wx.EVT_MENU, lambda event, target=window: self.window.restore_background_window(target), item)
         menu.AppendSeparator()
         menu.Append(wx.ID_EXIT, f"退出{app.display_name}")
         return menu
@@ -284,6 +288,11 @@ class FileMenu(BaseMenu):
         service = wx.GetApp().service_handler.get_service("book_sources")
         if service is not None:
             service.on_search(event)
+
+    def onOpenBookFavorites(self, event):
+        service = wx.GetApp().service_handler.get_service("book_sources")
+        if service is not None:
+            service.on_favorites(event)
 
     def onNewWindow(self, event):
         args = []
@@ -1000,9 +1009,10 @@ class MenubarProvider:
             evt.Veto()
             return
         try:
-            hotkeys = getattr(self, "_recorder_hotkeys", None)
-            if hotkeys is not None:
-                hotkeys.close()
+            for attr in ("_feature_hotkeys", "_home_hotkeys", "_recorder_hotkeys"):
+                hotkeys = getattr(self, attr, None)
+                if hotkeys is not None:
+                    hotkeys.close()
             recorder_window = getattr(self, "_recorder_window", None)
             session = getattr(recorder_window, "session", None)
             if session and not session.done_event.is_set():
@@ -1025,12 +1035,64 @@ class MenubarProvider:
     def hide_to_tray(self):
         if self._tray_icon is None:
             self._tray_icon = BookwormTrayIcon(self)
+        for window in wx.GetTopLevelWindows():
+            if window is self or not window.IsShown() or (isinstance(window, wx.Dialog) and window.IsModal()):
+                continue
+            current = window.GetParent()
+            while current is not None and current is not self:
+                current = current.GetParent()
+            if current is self and window not in self.background_windows():
+                self._background_windows.append(window)
+        for window in list(self.background_windows()):
+            if window.IsShown():
+                window.Hide()
         self.Hide()
+        return self._tray_icon.IsIconInstalled()
+
+    def background_windows(self):
+        self._background_windows = [window for window in getattr(self, "_background_windows", [])
+                                    if is_alive(window)]
+        return self._background_windows
+
+    def background_window(self, window):
+        if window not in self.background_windows():
+            self._background_windows.append(window)
+        if self._tray_icon is None:
+            self._tray_icon = BookwormTrayIcon(self)
+        if not self._tray_icon.IsIconInstalled():
+            return False
+        return self.hide_to_tray()
+
+    def restore_background_window(self, window):
+        if not is_alive(window):
+            return
+        self.show_main_window()
+        if window in self.background_windows():
+            self._background_windows.remove(window)
+        if not self.background_windows() and self._tray_icon is not None:
+            self._tray_icon.RemoveIcon()
+            self._tray_icon.Destroy()
+            self._tray_icon = None
+        window.Show(True)
+        window.Raise()
+        focus = getattr(window, "focus_background_controls", None)
+        if callable(focus):
+            wx.CallAfter(lambda: focus() if is_alive(window) and window.IsShownOnScreen() else None)
+
+    def forget_background_window(self, window):
+        if window in self.background_windows():
+            self._background_windows.remove(window)
+
+    def show_main_window(self):
+        if self._maximize_on_first_show:
+            self._maximize_on_first_show = False
+            self.Maximize()
+        self.Show(True)
 
     def restore_from_tray(self):
-        self.Show(True)
+        self.show_main_window()
         self.Raise()
-        if self._tray_icon is not None:
+        if self._tray_icon is not None and not self.background_windows():
             self._tray_icon.RemoveIcon()
             self._tray_icon.Destroy()
             self._tray_icon = None

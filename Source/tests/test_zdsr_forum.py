@@ -246,6 +246,26 @@ def test_board_page_omits_numeric_thread_page_shortcuts_but_keeps_topics():
     assert [link.label for link in ordered.links] == ["主题一", "主题二", "6"]
 
 
+def test_thread_rows_show_board_counts_author_and_post_time_without_changing_title():
+    html = '''<div id="body"><div class="threadlist">
+      <div class="thread"><div class="subject">
+        <a class="grey" href="/forum-index-fid-6.htm">【聊吧】</a>
+        <a class="subject_link" href="/thread/186056">刚才刷抖音刷到了这么坏的女人</a>
+      </div><div class="username"><span class="grey"><a href="/user/1">么么哒</a></span>
+        <span class="small">今天 16:30:02</span></div>
+        <div class="views"><span>21 / </span><span>588</span></div>
+      </div></div></div>'''
+    page = zdsr_forum.ZdsrForumClient.parse_page(
+        FakeResponse(html, "https://www.zd.hk/?orderby=tid"))
+    topic = next(link for link in page.links if link.label.startswith("刚才刷抖音"))
+    assert topic.label == "刚才刷抖音刷到了这么坏的女人"
+    assert topic.list_label == (
+        "刚才刷抖音刷到了这么坏的女人，所属聊吧，点击588，回复21，"
+        "作者么么哒，发表于今天 16:30:02"
+    )
+    assert zdsr_forum.prioritize_forum_topics(page).links[0] == topic
+
+
 def test_global_announcements_only_appear_in_announcement_board():
     html = ('<div id="body"><div class="subject"><a class="thread_icon">'
             '<span class="icon-top-3"></span></a><a class="subject_link" '
@@ -542,6 +562,7 @@ def test_personal_center_lists_own_topics_before_other_links():
 
 def test_dialog_enter_opens_focused_list_before_default_button(monkeypatch):
     dialog = SimpleNamespace(
+        _loading_from_list=False,
         link_list=object(),
         browser_panel=SimpleNamespace(IsShown=lambda: False),
         _on_open_link=Mock(),
@@ -559,6 +580,7 @@ def test_dialog_enter_opens_focused_list_before_default_button(monkeypatch):
 def test_control_return_opens_specific_reply_for_selected_floor(monkeypatch):
     floor_list = SimpleNamespace(GetSelection=lambda: 1)
     dialog = SimpleNamespace(
+        _loading_from_list=False,
         link_list=floor_list, page_text=object(),
         browser_panel=SimpleNamespace(IsShown=lambda: True),
         _page=SimpleNamespace(posts=(object(), object())),
@@ -595,6 +617,8 @@ def test_thread_opens_floor_list_then_full_post_then_returns_to_same_floor():
         def GetSelection(self): return self.selection
         def GetCount(self): return len(self.items)
         def SetFocus(self): self.focused = True
+        def HasFocus(self): return self.focused
+        def IsEnabled(self): return True
         def Enable(self, enabled): pass
         def Layout(self): self.layouts = getattr(self, "layouts", 0) + 1
 
@@ -602,7 +626,7 @@ def test_thread_opens_floor_list_then_full_post_then_returns_to_same_floor():
         page_title=Control(), menu_button=Control(), post_link_list=Control(),
         page_text=Control(), link_list=Control(), back_button=Control(),
         browser_panel=Control(), _content_panel=Control(), status=Control(),
-        _post_view_mode="classic",
+        _post_view_mode="classic", _loading_from_list=False,
         _history=[("board", None, 2)], Layout=Mock(),
     )
     dialog._show_selected_post = lambda: zdsr_forum.ZdsrForumDialog._show_selected_post(dialog)
@@ -639,7 +663,8 @@ def test_thread_opens_floor_list_then_full_post_then_returns_to_same_floor():
 def test_topic_list_does_not_expose_duplicate_site_text_with_page_numbers():
     page = zdsr_forum.ForumPage(
         "使用交流", "主题一\n6\n推广\n3", "https://www.zd.hk/forum/2",
-        (zdsr_forum.ForumLink("主题一", "https://www.zd.hk/thread/184577"),),
+        (zdsr_forum.ForumLink("主题一", "https://www.zd.hk/thread/184577",
+                              list_label="主题一，点击588，回复21"),),
     )
     shown = {}
 
@@ -651,6 +676,8 @@ def test_topic_list_does_not_expose_duplicate_site_text_with_page_numbers():
 
     class List:
         def Show(self, value=True): pass
+        def HasFocus(self): return False
+        def IsEnabled(self): return True
         def SetName(self, value): pass
         def Set(self, values): shown["items"] = values
         def GetCount(self): return len(shown["items"])
@@ -672,7 +699,45 @@ def test_topic_list_does_not_expose_duplicate_site_text_with_page_numbers():
 
     assert shown["visible"] is False
     assert shown["value"] == ""
-    assert shown["items"] == ["主题一"]
+    assert shown["items"] == ["主题一，点击588，回复21"]
+
+
+def test_open_topic_keeps_list_focus_during_fetch_and_selects_first_floor(monkeypatch):
+    forum = zdsr_forum.ZdsrForumDialog
+    url = "https://www.zd.hk/thread/42"
+    board = zdsr_forum.ForumPage("最新主题", "", "https://www.zd.hk/forum/2",
+                                (zdsr_forum.ForumLink("主题", url),))
+    thread = zdsr_forum.ForumPage("主题", "", url, (), (zdsr_forum.ForumPost("作者", "正文", ()),))
+    dialog = Mock(_page=board, _menu_kind=None, _history=[], _visited_pages={}, _post_view_mode="classic")
+    dialog.link_list.HasFocus.return_value = True
+    dialog.link_list.GetSelection.return_value = 0
+    dialog.link_list.GetCount.return_value = 2
+    dialog.client.fetch.return_value = thread
+    dialog._is_current.return_value = True
+    for name in ("_set_busy", "_show_page", "_focus_page_content", "_finish_page"):
+        setattr(dialog, name, getattr(forum, name).__get__(dialog))
+    worker = Mock()
+    monkeypatch.setattr(zdsr_forum.threading, "Thread", worker)
+    monkeypatch.setattr(wx, "CallAfter", lambda callback, *args: callback(*args))
+
+    forum._load_page(dialog, url, add_history=True)
+    assert dialog._loading_from_list
+    dialog.link_list.Enable.assert_not_called()
+    forum._on_open_link(dialog, None)
+    dialog._load_page.assert_not_called()
+    event = Mock()
+    event.GetKeyCode.return_value = wx.WXK_RETURN
+    event.GetModifiers.return_value = wx.MOD_CONTROL
+    forum._on_dialog_key(dialog, event)
+    dialog._on_reply_to_selected_post.assert_not_called()
+    worker.call_args.kwargs["target"]()
+
+    assert not dialog._loading_from_list
+    dialog.link_list.Enable.assert_called_once_with(True)
+    dialog.link_list.SetFocus.assert_not_called()
+    dialog.link_list.SetSelection.assert_called_once_with(0)
+    assert "正文" in dialog.link_list.Set.call_args.args[0][0]
+    assert dialog._history == [(board, None, 0)]
 
 
 def test_menu_opens_in_app_forum_dialog(monkeypatch):
@@ -683,11 +748,11 @@ def test_menu_opens_in_app_forum_dialog(monkeypatch):
         def __init__(self, parent):
             calls.append(("create", parent))
 
-        def ShowModal(self):
+        def Show(self):
             calls.append(("show", None))
 
-        def Destroy(self):
-            calls.append(("destroy", None))
+        def Raise(self):
+            calls.append(("raise", None))
 
     monkeypatch.setattr(zdsr_forum, "ZdsrForumDialog", FakeDialog)
     view = SimpleNamespace(notify_user=Mock())
@@ -695,7 +760,7 @@ def test_menu_opens_in_app_forum_dialog(monkeypatch):
 
     FileMenu.onOpenZdsrForum(handler, None)
 
-    assert [name for name, value in calls] == ["create", "show", "destroy"]
+    assert [name for name, value in calls] == ["create", "show", "raise"]
     view.notify_user.assert_not_called()
 
 

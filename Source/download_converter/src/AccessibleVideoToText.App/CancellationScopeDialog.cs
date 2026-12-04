@@ -7,7 +7,7 @@ public enum CancellationScope
     StopBatch
 }
 
-public sealed class CancellationScopeDialog : Form
+public sealed class CancellationScopeDialog : ArrowFocusForm
 {
     public CancellationScopeDialog(bool cloudTaskAlreadySubmitted)
     {

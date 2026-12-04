@@ -1276,6 +1276,17 @@ class FeichuanApp(wx.App):
         self._single_instance_guard = single_instance_guard
         super().__init__(*args, **kwargs)
 
+    def FilterEvent(self, event) -> int:  # noqa: N802 - wx API name
+        if (event.GetEventType() == wx.EVT_CHAR_HOOK.typeId
+                and event.GetKeyCode() in (wx.WXK_UP, wx.WXK_DOWN, wx.WXK_LEFT, wx.WXK_RIGHT)
+                and not event.HasAnyModifiers()):
+            focused = wx.Window.FindFocus()
+            if isinstance(focused, (wx.Button, wx.CheckBox, wx.ToggleButton)):
+                owner = focused.GetTopLevelParent()
+                if not isinstance(owner, (wx.FileDialog, wx.DirDialog, wx.MessageDialog)):
+                    return wx.EventFilter.Event_Processed
+        return wx.EventFilter.Event_Skip
+
     def OnInit(self) -> bool:  # noqa: N802 - wx API name
         self.SetAppName(APP_NAME)
         frame = MainFrame()

@@ -6,9 +6,10 @@ import wx
 
 from bookworm.logger import logger
 from bookworm.feedback_sounds import play_cue
+from bookworm.background_window import is_alive
 from bookworm.service import BookwormService
 
-from .gui import BookSearchDialog
+from .gui import BookSearchDialog, open_favorite_books
 from .storage import BookSourceStore, BookSourceValidationError
 
 log = logger.getChild(__name__)
@@ -44,8 +45,14 @@ class BookSourceService(BookwormService):
         return (19, self.menu, "设置(&S)")
 
     def on_search(self, event):
-        dialog = BookSearchDialog(self.view, self.store)
-        dialog.ShowModal()
+        dialog = getattr(self.view, "_book_search_window", None)
+        if not is_alive(dialog):
+            dialog = self.view._book_search_window = BookSearchDialog(self.view, self.store)
+        dialog.Show()
+        dialog.Raise()
+
+    def on_favorites(self, event):
+        open_favorite_books(self.view)
 
     def on_import(self, event):
         with wx.FileDialog(

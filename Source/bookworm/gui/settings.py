@@ -31,7 +31,7 @@ from .components import (
 log = logger.getChild(__name__)
 
 if PLATFORM == "win32":
-    from bookworm.platforms.win32 import pandoc_download
+    from bookworm.platforms.win32 import autostart, pandoc_download
 
 
 class ReconciliationStrategies(IntEnum):
@@ -197,7 +197,9 @@ class FileAssociationDialog(SimpleDialog):
 
 def show_file_association_dialog():
     config.setup_config()
-    wx_app = wx.App()
+    from bookworm.gui.arrow_navigation import ArrowFocusApp
+
+    wx_app = ArrowFocusApp()
     dlg = FileAssociationDialog(None, standalone=True)
     wx_app.SetTopWindow(dlg)
     dlg.Show()
@@ -206,7 +208,7 @@ def show_file_association_dialog():
 
 @app_started.connect
 def _on_app_first_run(sender):
-    if not app.is_frozen or runtime.IS_RUNNING_PORTABLE:
+    if not app.is_frozen or runtime.IS_RUNNING_PORTABLE or getattr(app.args, "start_in_tray", False):
         return
     ndoctypes = len(get_ext_info())
     confval = config.conf["history"]["set_file_assoc"]
@@ -278,6 +280,8 @@ class GeneralPanel(SettingsPanel):
         # Translators: the title of a group of controls shown in the
         # general settings page related to miscellaneous settings
         miscBox = self.make_static_box(_("Miscellaneous"))
+        if PLATFORM == "win32":
+            self.startup_checkbox = wx.CheckBox(miscBox, label="开机后台自启（登录后隐藏到通知区域）")
         wx.CheckBox(
             miscBox,
             -1,
@@ -349,6 +353,24 @@ class GeneralPanel(SettingsPanel):
             wx.CallAfter(view.update_reading_progress)
 
     def reconcile(self, strategy=ReconciliationStrategies.load):
+        if PLATFORM == "win32":
+            if strategy is ReconciliationStrategies.load:
+                try:
+                    self._startup_enabled = autostart.shortcut_path().is_file()
+                except Exception:
+                    log.exception("Could not read the Windows Startup folder")
+                    self._startup_enabled = self.config["start_on_login"]
+                    self.startup_checkbox.Disable()
+                self.startup_checkbox.SetValue(self._startup_enabled)
+            elif self.startup_checkbox.GetValue() != self._startup_enabled:
+                enabled = self.startup_checkbox.GetValue()
+                try:
+                    autostart.set_enabled(enabled)
+                except Exception as error:
+                    wx.MessageBox(f"无法保存开机后台自启设置：{error}", "开机后台自启",
+                                  wx.OK | wx.ICON_ERROR, self)
+                    return False
+                self._startup_enabled = enabled
         if strategy is ReconciliationStrategies.save:
             selection = self.languageChoice.GetSelection()
             if selection == wx.NOT_FOUND:
@@ -590,6 +612,12 @@ class AdvancedSettingsPanel(SettingsPanel):
             )
             == wx.YES
         ):
+            if PLATFORM == "win32" and config.conf["general"]["start_on_login"]:
+                try:
+                    autostart.set_enabled(False)
+                except Exception as error:
+                    wx.MessageBox(f"无法关闭开机后台自启：{error}", "重置设置", wx.OK | wx.ICON_ERROR, self)
+                    return
             config.conf.config.restore_defaults()
             wx.GetTopLevelParent(self).Close()
 
@@ -696,13 +724,15 @@ class PreferencesDialog(SimpleDialog):
 
     def onSubmit(self, event):
         page = self.tabs.GetCurrentPage()
-        page.reconcile(strategy=ReconciliationStrategies.save)
+        if page.reconcile(strategy=ReconciliationStrategies.save) is False:
+            return
         self.Close()
         self.Destroy()
 
     def onApply(self, event):
         page = self.tabs.GetCurrentPage()
-        page.reconcile(strategy=ReconciliationStrategies.save)
+        if page.reconcile(strategy=ReconciliationStrategies.save) is False:
+            return
         self.tabs.GetListView().SetFocus()
 
     def createButtonsSizer(self):

@@ -6,7 +6,7 @@ using System.Windows.Forms.Automation;
 
 namespace AccessibleVideoToText.App;
 
-public sealed class MainForm : Form
+public sealed class MainForm : ArrowFocusForm
 {
     private readonly ClipboardBatchAnalyzer clipboardAnalyzer = new();
     private readonly TaskCompletionNotifier completionNotifier = new(CompletionSound.Play, FailureSound.Play);
@@ -254,7 +254,7 @@ public sealed class MainForm : Form
         {
             ShortcutKeys = Keys.Control | Keys.O
         };
-        var exitItem = new ToolStripMenuItem("退出(&X)", null, (_, _) => Close());
+        var exitItem = new ToolStripMenuItem("退出(&X)", null, (_, _) => _ = ExitFromTrayAsync());
         var queueItem = new ToolStripMenuItem("显示任务队列(&Q)") { CheckOnClick = true };
         queueItem.CheckedChanged += (_, _) =>
         {
@@ -2681,24 +2681,10 @@ public sealed class MainForm : Form
 
     private void HandleFormClosing(object? sender, FormClosingEventArgs eventArgs)
     {
-        if (IsProcessing && !exitRequested)
+        if (!exitRequested && eventArgs.CloseReason == CloseReason.UserClosing)
         {
             eventArgs.Cancel = true;
-            using var dialog = new TrayExitDialog();
-            dialog.ShowDialog(this);
-            switch (dialog.Choice)
-            {
-                case TaskCloseChoice.ContinueInTray:
-                    HideToTray();
-                    break;
-                case TaskCloseChoice.CancelTaskAndExit:
-                    BeginInvoke(async () => await CancelTaskAndExitAsync());
-                    break;
-                default:
-                    linkInput.Focus();
-                    break;
-            }
-
+            HideToTray();
             return;
         }
 

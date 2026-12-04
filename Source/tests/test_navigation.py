@@ -1,5 +1,6 @@
 import sys
 import time
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -7,6 +8,7 @@ import pytest
 
 from bookworm.document import SINGLE_PAGE_DOCUMENT_PAGER, Section
 from bookworm.gui import book_viewer
+from bookworm.gui.guide_browser import GUIDE_TOPICS, GuideBrowserWindow, guide_path
 from bookworm.gui.book_viewer import BookViewerWindow, EBOOK_ITEMS, HOME_ITEMS
 from bookworm.gui.book_viewer.navigation import NavigationProvider
 from bookworm.gui.book_viewer.position_mapping import TextCtrlPositionMap
@@ -17,6 +19,89 @@ from bookworm.structured_text.structured_html_parser import StructuredHtmlParser
 
 if sys.platform == "win32":
     from bookworm.platforms.win32.controls import richedit
+
+
+def test_home_alt_menu_places_feature_hotkeys_after_home_hotkeys(monkeypatch):
+    labels = []
+    menu = Mock()
+    menu.Append.side_effect = lambda _id, label: labels.append(label) or Mock()
+    monkeypatch.setattr(book_viewer.wx, "Menu", lambda: menu)
+    viewer = SimpleNamespace(
+        homeList=Mock(), _show_user_guide=Mock(), _show_sound_effects=Mock(),
+        _show_home_hotkey_settings=Mock(), _show_feature_hotkey_settings=Mock(),
+    )
+    viewer.homeList.IsShownOnScreen.return_value = True
+
+    BookViewerWindow._show_home_alt_menu(viewer)
+
+    assert labels == ["软件使用说明", "音效文件导入修改", "首页功能全局快捷键设置", "功能细节全局热键设置"]
+    menu.Destroy.assert_called_once_with()
+
+
+def test_feature_guides_are_individual_txt_documents():
+    assert len(GUIDE_TOPICS) == len({label for label, _ in GUIDE_TOPICS})
+    assert len(GUIDE_TOPICS) == len({filename for _, filename in GUIDE_TOPICS})
+    for label, filename in GUIDE_TOPICS:
+        assert filename.endswith(".txt")
+        document = guide_path(filename).read_text(encoding="utf-8-sig")
+        assert document.startswith(label) or label in document.splitlines()[0]
+        assert len(document.strip()) > 100
+    assert "Ctrl+O" in guide_path("download_tool.txt").read_text(encoding="utf-8-sig")
+    assert "功能细节全局热键设置" in guide_path("wechat_reader.txt").read_text(encoding="utf-8-sig")
+    assert "F1" in guide_path("recorder.txt").read_text(encoding="utf-8-sig")
+
+
+def test_guide_browser_opens_selected_document_and_returns_to_list():
+    app = book_viewer.wx.GetApp() or book_viewer.wx.App(False)
+    window = GuideBrowserWindow(None)
+    try:
+        window.Show()
+        index = [filename for _, filename in GUIDE_TOPICS].index("download_tool.txt")
+        window.topics.SetSelection(index)
+        enter = SimpleNamespace(HasAnyModifiers=lambda: False,
+                                GetKeyCode=lambda: book_viewer.wx.WXK_RETURN)
+        window._on_key(enter)
+        assert window.content.IsShown()
+        assert not window.topics.IsShown()
+        assert "Ctrl+O" in window.content.GetValue()
+        assert window._reading
+        back = SimpleNamespace(HasAnyModifiers=lambda: False,
+                               GetKeyCode=lambda: book_viewer.wx.WXK_BACK)
+        window._on_key(back)
+        assert window.topics.IsShown()
+        assert window.topics.GetSelection() == index
+        assert not window._reading
+    finally:
+        window.Destroy()
+        app.ProcessPendingEvents()
+
+
+def test_ebook_search_context_menu_opens_favorites_without_search(monkeypatch):
+    labels = []
+    menu = Mock()
+    item = Mock()
+    menu.Append.side_effect = lambda _id, label: labels.append(label) or item
+    monkeypatch.setattr(book_viewer.wx, "Menu", lambda: menu)
+    favorites = Mock()
+    search = Mock()
+    viewer = SimpleNamespace(
+        _home_section="ebooks", homeList=Mock(),
+        fileMenu=SimpleNamespace(onOpenBookFavorites=favorites, onSearchDownloadBooks=search),
+    )
+    viewer.homeList.GetSelection.return_value = 2
+    event = Mock()
+
+    BookViewerWindow._on_ebook_context_menu(viewer, event)
+
+    assert labels == ["电子书收藏"]
+    menu.Bind.assert_called_once_with(book_viewer.wx.EVT_MENU, favorites, item)
+    viewer.homeList.PopupMenu.assert_called_once_with(menu)
+    search.assert_not_called()
+    event.Skip.assert_not_called()
+
+    viewer.homeList.GetSelection.return_value = 1
+    BookViewerWindow._on_ebook_context_menu(viewer, event)
+    event.Skip.assert_called_once_with()
 
 
 class StructuralNavigationHarness:
@@ -54,6 +139,8 @@ def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
     )
     viewer._show_ebook_items = lambda event: BookViewerWindow._show_ebook_items(viewer, event)
     viewer._show_home_items = lambda: BookViewerWindow._show_home_items(viewer)
+    viewer._open_home_action = BookViewerWindow._open_home_action.__get__(viewer)
+    viewer._open_ebook_item = BookViewerWindow._open_ebook_item.__get__(viewer)
 
     BookViewerWindow.on_home_action(viewer, None)
     assert viewer._home_section == "ebooks"
@@ -90,6 +177,51 @@ def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
     selected[0] = HOME_ITEMS.index("退出")
     BookViewerWindow.on_home_action(viewer, None)
     viewer.request_exit.assert_called_once_with()
+
+
+@pytest.mark.parametrize("action", book_viewer.HOME_ACTIONS)
+def test_background_hotkey_dispatches_without_using_current_selection(monkeypatch, action):
+    monkeypatch.setattr(book_viewer.wx, "GetTopLevelWindows", lambda: [])
+    viewer = Mock(_really_exiting=False)
+    viewer.IsEnabled.return_value = True
+    viewer.IsIconized.return_value = True
+    viewer.homeList.IsShown.return_value = True
+    BookViewerWindow._on_home_hotkey(viewer, action)
+    viewer._open_home_action.assert_called_once_with(action)
+    if action in ("wechat", "downloads", "lanzou", "exit"):
+        viewer.restore_from_tray.assert_not_called()
+    else:
+        viewer.Iconize.assert_called_once_with(False)
+        viewer.restore_from_tray.assert_called_once_with()
+    viewer.homeList.GetSelection.assert_not_called()
+
+
+def test_hotkey_refocuses_modal_dialog_before_another_launch_or_exit(monkeypatch):
+    modal = Mock(spec=book_viewer.wx.Dialog)
+    modal.IsModal.return_value = modal.IsEnabled.return_value = True
+    monkeypatch.setattr(book_viewer.wx, "GetTopLevelWindows", lambda: [modal])
+    viewer = Mock(_really_exiting=False)
+    for action in ("settings", "exit"):
+        BookViewerWindow._on_home_hotkey(viewer, action)
+    assert modal.Raise.call_count == 2
+    viewer._open_home_action.assert_not_called()
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_ebook_hotkey_from_reader_preserves_book_until_choice(monkeypatch, confirmed):
+    monkeypatch.setattr(book_viewer.wx, "GetTopLevelWindows", lambda: [])
+    dialog = Mock()
+    dialog.ShowModal.return_value = book_viewer.wx.ID_OK if confirmed else book_viewer.wx.ID_CANCEL
+    dialog.GetSelection.return_value = 2
+    monkeypatch.setattr(book_viewer.wx, "SingleChoiceDialog", lambda *args: nullcontext(dialog))
+    viewer = Mock(_really_exiting=False)
+    viewer.homeList.IsShown.return_value = False
+    BookViewerWindow._on_home_hotkey(viewer, "ebooks")
+    if confirmed:
+        viewer._open_ebook_item.assert_called_once_with(2)
+    else:
+        viewer._open_ebook_item.assert_not_called()
+    viewer.unloadCurrentEbook.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -27,8 +27,10 @@ class RecorderHotkeys(GlobalHotkeys):
                 window = self.view._recorder_window = RecorderWindow(self.view)
             if window.session is None or window.session.done_event.is_set():
                 from bookworm.recorder import suggested_path
+                from bookworm.recorder_gui import MODE_VALUES
                 folder = config.conf["recorder"]["folder"]
-                window.path.SetValue(str(suggested_path(folder)))
+                mode = MODE_VALUES[window.mode.GetSelection()]
+                window.path.SetValue(str(suggested_path(folder, mode)))
                 window._start(None)
             return
         if window is None or window.IsBeingDeleted() or window.session is None:

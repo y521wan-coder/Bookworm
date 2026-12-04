@@ -13,6 +13,7 @@ from pathlib import Path
 import wx
 
 from bookworm import config, speech
+from bookworm.gui.accessible_roles import set_reading_role
 from bookworm.logger import logger
 from bookworm.speechdriver.enumerations import EngineEvent, SynthState
 from bookworm.speechdriver.utterance import SpeechUtterance
@@ -28,6 +29,7 @@ from .engine import (
     safe_folder_name,
     search_multiple_sources,
 )
+from .favorites import FavoriteBookStore
 from .storage import BookSourceStore, BookSourceValidationError
 
 log = logger.getChild(__name__)
@@ -62,6 +64,7 @@ class BookSearchDialog(wx.Dialog):
             size=wx.Size(920, 650),
         )
         self.store = store
+        self.favorites = FavoriteBookStore()
         self.sources = []
         self.visible_sources = []
         self.results: list[SearchResult] = []
@@ -106,10 +109,7 @@ class BookSearchDialog(wx.Dialog):
         search_row.Add(wx.StaticText(panel, label="书名或作者："), 0, wx.ALIGN_CENTER_VERTICAL)
         self.keyword = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
         self.keyword.SetName("要搜索的书名或作者")
-        search_row.Add(self.keyword, 1, wx.RIGHT, 10)
-        self.search_button = wx.Button(panel, label="搜索")
-        self.search_button.SetDefault()
-        search_row.Add(self.search_button, 0)
+        search_row.Add(self.keyword, 1)
         outer.Add(search_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
 
         self.results_list = wx.ListCtrl(
@@ -140,7 +140,6 @@ class BookSearchDialog(wx.Dialog):
         self.Bind(wx.EVT_CHOICE, self._on_group_changed, self.group_choice)
         self.Bind(wx.EVT_CHOICE, self._on_source_changed, self.source_choice)
         self.Bind(wx.EVT_BUTTON, self._on_browse_category, self.browse_button)
-        self.Bind(wx.EVT_BUTTON, self._on_search, self.search_button)
         self.Bind(wx.EVT_TEXT_ENTER, self._on_search, self.keyword)
         self.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_browse_book, self.results_list)
         self.results_list.Bind(wx.EVT_CONTEXT_MENU, self._on_result_context_menu)
@@ -152,7 +151,7 @@ class BookSearchDialog(wx.Dialog):
         for control in (
             self.group_choice, self.source_choice, self.category_choice,
             self.keyword, self.import_button, self.browse_button,
-            self.search_button, self.results_list, self.cancel_button, close_button,
+            self.results_list, self.cancel_button, close_button,
         ):
             control.Bind(wx.EVT_KEY_DOWN, self._on_progress_key_down)
 
@@ -163,7 +162,6 @@ class BookSearchDialog(wx.Dialog):
         except BookSourceValidationError as exc:
             self.sources = []
             self.status.SetLabel(str(exc))
-            self.search_button.Enable(False)
             return
         groups = sorted(
             {
@@ -179,7 +177,6 @@ class BookSearchDialog(wx.Dialog):
             f"{active_label}：共 {info.total} 个，启用 {info.enabled} 个，"
             f"其中 {info.compatible} 个可安全搜索和下载。"
         )
-        self.search_button.Enable(bool(self.sources))
         if self.sources:
             self.keyword.SetFocus()
 
@@ -225,7 +222,6 @@ class BookSearchDialog(wx.Dialog):
         self._populate_source_choice()
 
     def _set_busy(self, busy: bool):
-        self.search_button.Enable(not busy and bool(self.sources))
         self.import_button.Enable(not busy)
         self.group_choice.Enable(not busy)
         self.source_choice.Enable(not busy)
@@ -413,14 +409,20 @@ class BookSearchDialog(wx.Dialog):
         selected = self.results_list.GetFirstSelected()
         if selected < 0 or selected >= len(self.results):
             return
-        with BookChapterDialog(self, self.results[selected]) as dialog:
-            dialog.ShowModal()
-        self.results_list.SetFocus()
+        from bookworm.background_window import toolbox_window
+
+        dialog = BookChapterDialog(toolbox_window(self) or self, self.results[selected])
+        dialog._return_focus = self.results_list
+        dialog.Show()
+        dialog.Raise()
 
     def _on_result_context_menu(self, event):
         if self.results_list.GetFirstSelected() < 0:
             return
         menu = wx.Menu()
+        favorite_item = menu.Append(wx.ID_ANY, "把这本书加入收藏")
+        menu.Bind(wx.EVT_MENU, self._on_add_favorite, favorite_item)
+        menu.AppendSeparator()
         split_item = menu.AppendCheckItem(wx.ID_ANY, "按章节分别保存为 TXT")
         split_item.Check(self._split_chapters)
         menu.Bind(wx.EVT_MENU, self._on_toggle_split_chapters, split_item)
@@ -428,6 +430,23 @@ class BookSearchDialog(wx.Dialog):
         menu.Bind(wx.EVT_MENU, self._on_download, download_item)
         self.results_list.PopupMenu(menu)
         menu.Destroy()
+
+    def _on_add_favorite(self, event):
+        selected = self.results_list.GetFirstSelected()
+        if selected < 0 or selected >= len(self.results):
+            return
+        result = self.results[selected]
+        try:
+            added = self.favorites.add(result)
+        except Exception as exc:
+            log.exception("Could not save book favorite")
+            wx.MessageBox(f"收藏失败：{exc}", "电子书收藏", wx.OK | wx.ICON_ERROR, self)
+            return
+        message = (f"《{result.name}》收藏成功。" if added
+                   else f"《{result.name}》已在电子书收藏中。")
+        self.status.SetLabel(message)
+        wx.MessageBox(message, "电子书收藏", wx.OK | wx.ICON_INFORMATION, self)
+        self.results_list.SetFocus()
 
     def _on_toggle_split_chapters(self, event):
         self._split_chapters = event.IsChecked()
@@ -604,8 +623,8 @@ class BookSearchDialog(wx.Dialog):
             if self.cancel_button.IsEnabled():
                 self._on_cancel(event)
             elif focused == self.results_list and self.results:
-                self.search_button.SetFocus()
-                self.status.SetLabel("已返回搜索条件；再按退格返回主界面。")
+                self.keyword.SetFocus()
+                self.status.SetLabel("已返回搜索条件；可修改后按回车重新搜索。")
             else:
                 self._on_close(event)
             return
@@ -670,12 +689,134 @@ class BookSearchDialog(wx.Dialog):
         )
 
     def _on_close(self, event):
+        from bookworm.background_window import forget, hide_to_tray
+
+        if isinstance(event, wx.CloseEvent) and event.CanVeto() and hide_to_tray(self, event):
+            return
         self._closed = True
         self._operation_id += 1
         self._cancel_event.set()
         if self.IsModal():
             self.EndModal(wx.ID_CLOSE)
+        forget(self)
         self.Destroy()
+
+
+class FavoriteBooksDialog(wx.Dialog):
+    """Open saved online books with the existing chapter reader."""
+
+    def __init__(self, parent, store: FavoriteBookStore):
+        super().__init__(parent, title="电子书收藏",
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+                         size=wx.Size(720, 520))
+        self.store = store
+        self.favorites = []
+        panel = wx.Panel(self)
+        layout = wx.BoxSizer(wx.VERTICAL)
+        self.books = wx.ListBox(panel)
+        self.books.SetName("收藏的电子书")
+        layout.Add(self.books, 1, wx.EXPAND | wx.ALL, 10)
+        self.status = wx.StaticText(panel, label="")
+        layout.Add(self.status, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        close_button = wx.Button(panel, wx.ID_CLOSE, "关闭")
+        layout.Add(close_button, 0, wx.ALIGN_RIGHT | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        panel.SetSizer(layout)
+        frame = wx.BoxSizer(wx.VERTICAL)
+        frame.Add(panel, 1, wx.EXPAND)
+        self.SetSizer(frame)
+        self.books.Bind(wx.EVT_LISTBOX_DCLICK, self._open_selected)
+        self.books.Bind(wx.EVT_CONTEXT_MENU, self._on_context_menu)
+        # Windows list boxes handle Enter internally before EVT_KEY_DOWN reaches
+        # the control. Intercept it at the dialog, as the chapter list does.
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
+        self.Bind(wx.EVT_BUTTON, self._really_close, close_button)
+        self.Bind(wx.EVT_CLOSE, self._on_close)
+        self._reload()
+        self.books.SetFocus()
+
+    def _reload(self, selection=0):
+        try:
+            self.favorites = self.store.list()
+        except Exception as exc:
+            log.exception("Could not load book favorites")
+            wx.MessageBox(f"读取收藏失败：{exc}", "电子书收藏", wx.OK | wx.ICON_ERROR, self)
+            self.favorites = []
+        self.books.Set([
+            f"{item.result.name}，{item.result.author or '作者未知'}，{item.result.source_name or '书源未知'}"
+            for item in self.favorites
+        ])
+        self.status.SetLabel(f"共收藏 {len(self.favorites)} 本书。" if self.favorites else "暂无收藏的电子书。")
+        if self.favorites:
+            self.books.SetSelection(min(selection, len(self.favorites) - 1))
+
+    def _open_selected(self, event):
+        index = self.books.GetSelection()
+        if index < 0 or index >= len(self.favorites):
+            return
+        from bookworm.background_window import toolbox_window
+
+        dialog = BookChapterDialog(toolbox_window(self) or self, self.favorites[index].result)
+        dialog._return_focus = self.books
+        dialog.Show()
+        dialog.Raise()
+
+    def _remove_selected(self, event):
+        index = self.books.GetSelection()
+        if index < 0 or index >= len(self.favorites):
+            return
+        favorite = self.favorites[index]
+        try:
+            self.store.remove(favorite.id)
+        except Exception as exc:
+            log.exception("Could not remove book favorite")
+            wx.MessageBox(f"移出收藏失败：{exc}", "电子书收藏", wx.OK | wx.ICON_ERROR, self)
+            return
+        self._reload(index)
+        self.books.SetFocus()
+
+    def _on_context_menu(self, event):
+        if self.books.GetSelection() < 0:
+            return
+        menu = wx.Menu()
+        remove_item = menu.Append(wx.ID_ANY, "将这本书移出收藏")
+        menu.Bind(wx.EVT_MENU, self._remove_selected, remove_item)
+        self.books.PopupMenu(menu)
+        menu.Destroy()
+
+    def _on_key(self, event):
+        if (wx.Window.FindFocus() == self.books and not event.HasAnyModifiers()
+                and event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)):
+            self._open_selected(event)
+        else:
+            event.Skip()
+
+    def _on_close(self, event):
+        from bookworm.background_window import forget, hide_to_tray
+
+        if event.CanVeto() and hide_to_tray(self, event):
+            return
+        forget(self)
+        event.Skip()
+
+    def _really_close(self, event=None):
+        from bookworm.background_window import forget
+
+        forget(self)
+        self.Destroy()
+
+
+def open_favorite_books(parent):
+    """Open the shared favorites window directly from the main book menu."""
+    from bookworm.background_window import is_alive, toolbox_window
+
+    owner = toolbox_window(parent) or parent
+    dialog = getattr(owner, "_favorite_books_window", None)
+    if not is_alive(dialog):
+        dialog = owner._favorite_books_window = FavoriteBooksDialog(owner, FavoriteBookStore())
+    else:
+        dialog._reload(dialog.books.GetSelection())
+    dialog.Show()
+    dialog.Raise()
 
 
 class ChapterContentCache:
@@ -811,9 +952,11 @@ class BookChapterDialog(wx.Dialog):
         if self._loading or index < 0 or index >= len(self.chapters):
             return
         self._stop_voice()
-        with BookChapterTextDialog(self, self.result, self.chapters[index], self._content_cache) as dialog:
-            dialog.ShowModal()
-        self.chapter_list.SetFocus()
+        dialog = BookChapterTextDialog(self, self.result,
+                                       self.chapters[index], self._content_cache)
+        dialog._return_focus = self.chapter_list
+        dialog.Show()
+        dialog.Raise()
 
     def _on_chapter_selected(self, event):
         self._schedule_prefetch()
@@ -974,7 +1117,7 @@ class BookChapterDialog(wx.Dialog):
                     self._stop_voice()
                     self.status.SetLabel("朗读已停止；退格返回搜索结果。")
                 else:
-                    self.Close()
+                    self._really_close()
                 return
             if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
                 self._open_selected_chapter(event)
@@ -982,6 +1125,10 @@ class BookChapterDialog(wx.Dialog):
         event.Skip()
 
     def _on_close(self, event):
+        from bookworm.background_window import forget, hide_to_tray
+
+        if event.CanVeto() and hide_to_tray(self, event):
+            return
         self._closed = True
         if self._prefetch_timer is not None:
             self._prefetch_timer.Stop()
@@ -991,7 +1138,25 @@ class BookChapterDialog(wx.Dialog):
         if self.IsModal():
             self.EndModal(wx.ID_CLOSE)
         else:
+            forget(self)
             self.Destroy()
+
+    def _really_close(self):
+        from bookworm.background_window import is_alive
+
+        focus = getattr(self, "_return_focus", None)
+        if self._prefetch_timer is not None:
+            self._prefetch_timer.Stop()
+        self._closed = True
+        self._cancel_event.set()
+        self._stop_voice()
+        self._request_id += 1
+        from bookworm.background_window import forget
+
+        forget(self)
+        self.Destroy()
+        if is_alive(focus):
+            wx.CallAfter(focus.SetFocus)
 
 
 class BookChapterTextDialog(wx.Dialog):
@@ -1009,6 +1174,9 @@ class BookChapterTextDialog(wx.Dialog):
         layout = wx.BoxSizer(wx.VERTICAL)
         self.text = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_READONLY)
         self.text.SetName(f"{chapter.name}正文")
+        # This is a reading document, while the native edit control keeps
+        # selection, copying and line-by-line keyboard navigation intact.
+        set_reading_role(self.text, wx.ROLE_SYSTEM_DOCUMENT, suppress_readonly=True)
         self.text.SetValue("正在加载正文，请稍候...")
         layout.Add(self.text, 1, wx.EXPAND | wx.ALL, 10)
         self.status = wx.StaticText(panel, label="正在读取正文...")
@@ -1041,14 +1209,32 @@ class BookChapterTextDialog(wx.Dialog):
 
     def _on_key(self, event):
         if not event.HasAnyModifiers() and event.GetKeyCode() == wx.WXK_BACK:
-            self.Close()
+            self._really_close()
         else:
             event.Skip()
 
     def _on_close(self, event):
+        from bookworm.background_window import forget, hide_to_tray
+
+        if event.CanVeto() and hide_to_tray(self, event):
+            return
         self._closed = True
         self._cancel_event.set()
         if self.IsModal():
             self.EndModal(wx.ID_CLOSE)
         else:
+            forget(self)
             self.Destroy()
+
+    def _really_close(self):
+        from bookworm.background_window import is_alive
+
+        focus = getattr(self, "_return_focus", None)
+        self._closed = True
+        self._cancel_event.set()
+        from bookworm.background_window import forget
+
+        forget(self)
+        self.Destroy()
+        if is_alive(focus):
+            wx.CallAfter(focus.SetFocus)

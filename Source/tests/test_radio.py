@@ -22,10 +22,11 @@ def test_music_and_radio_initial_keyboard_order(monkeypatch, tmp_path):
                     if isinstance(c, (wx.TextCtrl, wx.Choice, wx.Button, wx.ListCtrl)) and c.IsEnabled()]
         assert controls[:2] == [music.keyword, music.source_choice]
         assert music.source_choice.GetStringSelection() == "全部来源（按顺序尝试）"
-        assert [c.GetLabel() for c in controls[2:]] == ["搜索", "本地音乐", "收音机", "按分类浏览", "按歌手浏览", "关闭"]
+        assert [c.GetLabel() for c in controls[2:]] == ["本地音乐", "收音机", "按分类浏览", "按歌手浏览", "关闭"]
         with radio_gui.RadioDialog(music) as dialog:
             controls = [c for c in dialog.keyword.GetParent().GetChildren() if not isinstance(c, wx.StaticText)]
             assert controls[:3] == [dialog.keyword, dialog.scope, dialog.results]
+            assert [c.GetLabel() for c in controls[3:] if isinstance(c, wx.Button)] == ["收听所选电台", "关闭"]
             assert dialog.scope.GetStrings() == ["国内电台", "国际电台", "最近收听"]
             assert dialog.results.GetCount() == 5
             assert dialog.results.GetSelection() == wx.NOT_FOUND
@@ -33,17 +34,17 @@ def test_music_and_radio_initial_keyboard_order(monkeypatch, tmp_path):
     app.ProcessPendingEvents()
 
 
-def test_music_opens_modal_radio_and_releases_it(monkeypatch):
+def test_music_opens_modeless_radio_without_blocking_other_features(monkeypatch):
     from unittest.mock import MagicMock
-    owner = Mock()
+    owner = SimpleNamespace(GetParent=lambda: None)
     window = MagicMock()
     factory = Mock(return_value=window)
     monkeypatch.setattr(radio_gui, "RadioDialog", factory)
     AudioMusicDialog._open_radio(owner, None)
     factory.assert_called_once_with(owner)
-    dialog = window.__enter__.return_value
-    dialog.ShowModal.assert_called_once()
-    dialog.shutdown.assert_called_once()
+    window.Show.assert_called_once()
+    window.Raise.assert_called_once()
+    window.shutdown.assert_not_called()
 
 
 def test_global_search_filters_paginates_and_tries_another_mirror(monkeypatch):
@@ -200,7 +201,7 @@ def test_player_waits_for_audio_and_fails_over_then_stops(tmp_path, monkeypatch)
     dialog._poll(None)
     assert dialog.connected and dialog.history.stations[0].urls[0] == station.urls[1]
     dialog._report.assert_called_with("正在收听：" + station.name)
-    dialog._stop(object())
+    dialog._stop()
     dialog._poll(None)
     assert dialog.current is None and dialog.player.LoadStream.call_count == 2
     dialog.shutdown()
@@ -337,5 +338,3 @@ def test_space_stops_and_reconnects_same_live_station(tmp_path, monkeypatch):
     assert dialog.suspended_station is None
     assert dialog.player.LoadStream.call_count == 2
     assert dialog.click_server == ""
-    dialog._stop(object())
-    assert dialog.current is None and dialog.suspended_station is None

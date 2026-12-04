@@ -21,6 +21,7 @@ import wx
 from bookworm import paths
 from bookworm.feedback_sounds import play_cue
 from bookworm.local_music import LocalMusicDialog, play_order
+from bookworm.background_window import forget, hide_to_tray, is_alive, toolbox_window
 
 SEARCH_URL = "https://music.163.com/api/search/get"
 CATALOG_URL = "https://music.163.com/api/"
@@ -279,9 +280,7 @@ class AudioMusicDialog(wx.Dialog):
         source_row.Add(wx.StaticText(panel, label="音源："), 0, wx.ALIGN_CENTER_VERTICAL)
         self.source_choice = wx.Choice(panel)
         self.source_choice.SetName("音源")
-        source_row.Add(self.source_choice, 1, wx.RIGHT, 8)
-        search = wx.Button(panel, label="搜索")
-        source_row.Add(search)
+        source_row.Add(self.source_choice, 1)
         layout.Add(source_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         browse_row = wx.BoxSizer(wx.HORIZONTAL)
         local_music = wx.Button(panel, label="本地音乐")
@@ -310,7 +309,6 @@ class AudioMusicDialog(wx.Dialog):
         outer.Add(panel, 1, wx.EXPAND)
         self.SetSizer(outer)
         self._refresh_sources()
-        search.Bind(wx.EVT_BUTTON, self._search)
         categories.Bind(wx.EVT_BUTTON, self._open_categories)
         local_music.Bind(wx.EVT_BUTTON, self._open_local_music)
         radio.Bind(wx.EVT_BUTTON, self._open_radio)
@@ -322,7 +320,8 @@ class AudioMusicDialog(wx.Dialog):
         self.source_choice.Bind(wx.EVT_CONTEXT_MENU, self._show_song_menu)
         self.keyword.Bind(wx.EVT_CONTEXT_MENU, self._show_song_menu)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_dialog_key)
-        close.Bind(wx.EVT_BUTTON, lambda event: self.Close())
+        close.Bind(wx.EVT_BUTTON, self._really_close)
+        self.Bind(wx.EVT_CLOSE, self._on_close)
         self.keyword.SetFocus()
         self.CentreOnParent()
 
@@ -460,17 +459,22 @@ class AudioMusicDialog(wx.Dialog):
         self._run(browse_categories, lambda entries: self._show_entries(entries, "音乐分类", reset=True))
 
     def _open_local_music(self, event):
-        with LocalMusicDialog(self) as dialog:
-            dialog.ShowModal()
+        owner = toolbox_window(self) or self
+        dialog = getattr(owner, "_local_music_window", None)
+        if not is_alive(dialog):
+            dialog = owner._local_music_window = LocalMusicDialog(owner)
+        dialog.Show()
+        dialog.Raise()
 
     def _open_radio(self, event):
         from bookworm.radio_gui import RadioDialog
 
-        with RadioDialog(self) as dialog:
-            try:
-                dialog.ShowModal()
-            finally:
-                dialog.shutdown()
+        owner = toolbox_window(self) or self
+        dialog = getattr(owner, "_radio_window", None)
+        if not is_alive(dialog):
+            dialog = owner._radio_window = RadioDialog(owner)
+        dialog.Show()
+        dialog.Raise()
 
     def _open_artists(self, event):
         listing = BrowseEntry("歌手列表", "artist_list", "")
@@ -544,7 +548,7 @@ class AudioMusicDialog(wx.Dialog):
 
     def _back(self):
         if not self._history:
-            self.Close()
+            self._really_close()
             return
         entries, songs, parent, label, selection = self._history.pop()
         if not label:
@@ -658,6 +662,21 @@ class AudioMusicDialog(wx.Dialog):
         self._run(work, finished)
 
 
+    def _on_close(self, event):
+        if event.CanVeto() and hide_to_tray(self, event):
+            return
+        forget(self)
+        event.Skip()
+
+    def _really_close(self, event=None):
+        forget(self)
+        self.Destroy()
+
+
 def open_audio_music(parent):
-    with AudioMusicDialog(parent) as dialog:
-        dialog.ShowModal()
+    dialog = getattr(parent, "_audio_music_window", None)
+    if not is_alive(dialog):
+        dialog = parent._audio_music_window = AudioMusicDialog(parent)
+    dialog.Show()
+    dialog.Raise()
+    return dialog

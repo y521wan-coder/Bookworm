@@ -22,7 +22,8 @@ from bookworm.book_sources.engine import (
     _extract_values,
     search_multiple_sources,
 )
-from bookworm.book_sources.gui import BookSearchDialog, BookChapterDialog, BookChapterTextDialog, ChapterContentCache
+from bookworm.book_sources.gui import BookSearchDialog, BookChapterDialog, BookChapterTextDialog, ChapterContentCache, FavoriteBooksDialog, open_favorite_books
+from bookworm.book_sources.favorites import FavoriteBookStore
 from bookworm.speechdriver.enumerations import SynthState
 from bookworm.book_sources.storage import (
     BookSourceStore,
@@ -102,6 +103,27 @@ def test_qimao_reader_uses_content_api_when_page_has_only_canvas(monkeypatch):
     assert engine.get_chapter_content(chapter) == "凌霄大殿内，周围布置了重重禁制。"
 
 
+@pytest.mark.parametrize(
+    ("raw_content", "expected"),
+    [
+        ("最新网址：www.mayiwsk.info少年体外，一层有灵性的天光劲流转。",
+         "少年体外，一层有灵性的天光劲流转。"),
+        ("秦铭也不得不出手，再次展现少年祖师级的风采。最新网址：www.mayiwsk.info",
+         "秦铭也不得不出手，再次展现少年祖师级的风采。"),
+        ("最新网址：https://www.mayiwsk.info\n少年体外。\n秦铭出手。\n最新网址：www.mayiwsk.info",
+         "少年体外。\n秦铭出手。"),
+        ("少年体外。\n最新网址：www.mayiwsk.info\n秦铭出手。",
+         "少年体外。\n最新网址：www.mayiwsk.info\n秦铭出手。"),
+        ("少年体外。最新网址：书中提到的网址。", "少年体外。最新网址：书中提到的网址。"),
+    ],
+)
+def test_chapter_content_filters_only_edge_site_urls(html_source, raw_content, expected):
+    chapter = Chapter("第一章", "https://example.test/book/1")
+    page = FakeResponse(f'<div id="content">{raw_content}</div>')
+    session = FakeSession({("GET", chapter.url): page})
+    assert BookSourceEngine(html_source, session=session).get_chapter_content(chapter) == expected
+
+
 def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monkeypatch):
     result = SearchResult(name="测试书", book_url="https://example.test/book", source={})
     opened = []
@@ -110,13 +132,10 @@ def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monk
         def __init__(self, parent, selected):
             opened.append(selected)
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
+        def Show(self):
             pass
 
-        def ShowModal(self):
+        def Raise(self):
             pass
 
     monkeypatch.setattr("bookworm.book_sources.gui.BookChapterDialog", ChapterDialog)
@@ -125,7 +144,7 @@ def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monk
     search = type("Search", (), {"results_list": listing, "results": [result]})()
     BookSearchDialog._on_browse_book(search, Mock())
     assert opened == [result]
-    listing.SetFocus.assert_called_once()
+    listing.SetFocus.assert_not_called()
 
     menu = Mock()
     download_item = Mock()
@@ -134,11 +153,13 @@ def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monk
     menu.AppendCheckItem.return_value = split_item
     monkeypatch.setattr("bookworm.book_sources.gui.wx.Menu", lambda: menu)
     search._on_download = Mock()
+    search._on_add_favorite = Mock()
     search._split_chapters = False
     search._on_toggle_split_chapters = lambda event: BookSearchDialog._on_toggle_split_chapters(search, event)
     BookSearchDialog._on_result_context_menu(search, Mock())
     split_item.Check.assert_called_once_with(False)
     menu.Bind.assert_has_calls([
+        call(wx.EVT_MENU, search._on_add_favorite, download_item),
         call(wx.EVT_MENU, search._on_toggle_split_chapters, split_item),
         call(wx.EVT_MENU, search._on_download, download_item),
     ])
@@ -148,6 +169,122 @@ def test_search_result_enter_opens_chapters_and_context_menu_keeps_download(monk
     assert search._split_chapters is True
     BookSearchDialog._on_result_context_menu(search, Mock())
     split_item.Check.assert_called_with(True)
+
+
+def test_book_favorites_persist_source_rules_without_count_limit(tmp_path):
+    path = tmp_path / "favorites.sqlite3"
+    store = FavoriteBookStore(path)
+    source = {"bookSourceName": "原书源", "bookSourceUrl": "https://books.example", "ruleToc": {"chapterList": ".chapter"}}
+    for index in range(120):
+        result = SearchResult(name=f"书{index}", book_url=f"https://books.example/{index}",
+                              author="作者", source_name="原书源", source=source)
+        assert store.add(result)
+    source["ruleToc"]["chapterList"] = ".changed"
+    reopened = FavoriteBookStore(path).list()
+    assert len(reopened) == 120
+    assert reopened[0].result.name == "书119"
+    assert reopened[0].result.source["ruleToc"]["chapterList"] == ".chapter"
+    assert not store.add(SearchResult(name="书119新版", book_url="https://books.example/119",
+                                      source_name="原书源", source=source))
+    assert len(store.list()) == 120
+    assert store.list()[0].result.name == "书119新版"
+    store.remove(reopened[0].id)
+    assert len(store.list()) == 119
+
+
+def test_favorite_list_opens_existing_chapter_reader(monkeypatch, tmp_path):
+    store = FavoriteBookStore(tmp_path / "favorites.sqlite3")
+    result = SearchResult(name="收藏书", book_url="https://books.example/book",
+                          source_name="原书源", source={"bookSourceUrl": "https://books.example"})
+    store.add(result)
+    opened = []
+
+    class ChapterDialog:
+        def __init__(self, parent, selected):
+            opened.append(selected)
+
+        def Show(self):
+            pass
+
+        def Raise(self):
+            pass
+
+    monkeypatch.setattr("bookworm.book_sources.gui.BookChapterDialog", ChapterDialog)
+    listing = Mock()
+    listing.GetSelection.return_value = 0
+    browser = type("Favorites", (), {"books": listing, "favorites": store.list()})()
+    FavoriteBooksDialog._open_selected(browser, Mock())
+    assert opened[0].name == "收藏书"
+    assert opened[0].source == result.source
+    listing.SetFocus.assert_not_called()
+
+    # Enter must be handled by the dialog's character hook while the list has focus.
+    monkeypatch.setattr(wx.Window, "FindFocus", lambda: listing)
+    browser._open_selected = Mock()
+    key = Mock()
+    key.HasAnyModifiers.return_value = False
+    key.GetKeyCode.return_value = wx.WXK_RETURN
+    FavoriteBooksDialog._on_key(browser, key)
+    browser._open_selected.assert_called_once_with(key)
+    key.Skip.assert_not_called()
+
+    monkeypatch.setattr(wx.Window, "FindFocus", lambda: None)
+    FavoriteBooksDialog._on_key(browser, key)
+    key.Skip.assert_called_once()
+
+
+def test_home_favorites_opens_and_reuses_favorites_window(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from bookworm import background_window
+
+    owner = SimpleNamespace()
+    store = FavoriteBookStore(tmp_path / "favorites.sqlite3")
+    dialogs = []
+
+    class FavoritesWindow:
+        def __init__(self, parent, saved_store):
+            assert parent is owner
+            assert saved_store is store
+            self.books = SimpleNamespace(GetSelection=lambda: 0)
+            self.Show = Mock()
+            self.Raise = Mock()
+            self._reload = Mock()
+            dialogs.append(self)
+
+    monkeypatch.setattr(background_window, "toolbox_window", lambda parent: owner)
+    monkeypatch.setattr(background_window, "is_alive", lambda dialog: dialog is not None)
+    monkeypatch.setattr("bookworm.book_sources.gui.FavoriteBookStore", lambda: store)
+    monkeypatch.setattr("bookworm.book_sources.gui.FavoriteBooksDialog", FavoritesWindow)
+
+    open_favorite_books(owner)
+    open_favorite_books(owner)
+
+    assert len(dialogs) == 1
+    dialogs[0]._reload.assert_called_once_with(0)
+    assert dialogs[0].Show.call_count == dialogs[0].Raise.call_count == 2
+
+
+def test_search_result_adds_selected_book_to_favorites(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    store = FavoriteBookStore(tmp_path / "favorites.sqlite3")
+    result = SearchResult(name="分类找到的书", book_url="https://books.example/book",
+                          source_name="分类书源", source={"bookSourceUrl": "https://books.example"})
+    listing = Mock()
+    listing.GetFirstSelected.return_value = 0
+    message_box = Mock()
+    monkeypatch.setattr(wx, "MessageBox", message_box)
+    search = SimpleNamespace(results_list=listing, results=[result], favorites=store,
+                             status=SimpleNamespace(SetLabel=Mock()))
+    BookSearchDialog._on_add_favorite(search, None)
+    assert store.list()[0].result.name == "分类找到的书"
+    search.status.SetLabel.assert_called_with("《分类找到的书》收藏成功。")
+    assert message_box.call_args.args[:2] == ("《分类找到的书》收藏成功。", "电子书收藏")
+    listing.SetFocus.assert_called_once()
+    BookSearchDialog._on_add_favorite(search, None)
+    assert len(store.list()) == 1
+    search.status.SetLabel.assert_called_with("《分类找到的书》已在电子书收藏中。")
+    assert message_box.call_args.args[:2] == ("《分类找到的书》已在电子书收藏中。", "电子书收藏")
 
 
 def test_checked_chapter_menu_uses_folder_download(monkeypatch, tmp_path):
@@ -176,13 +313,10 @@ def test_chapter_navigation_returns_to_same_selection(monkeypatch):
         def __init__(self, parent, result, selected, content_cache=None):
             opened.append(selected)
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
+        def Show(self):
             pass
 
-        def ShowModal(self):
+        def Raise(self):
             pass
 
     monkeypatch.setattr("bookworm.book_sources.gui.BookChapterTextDialog", TextDialog)
@@ -200,18 +334,18 @@ def test_chapter_navigation_returns_to_same_selection(monkeypatch):
     })()
     BookChapterDialog._open_selected_chapter(browser, Mock())
     assert opened == [chapter]
-    listing.SetFocus.assert_called_once()
+    listing.SetFocus.assert_not_called()
     listing.SetSelection.assert_not_called()
 
     back = Mock()
     back.HasAnyModifiers.return_value = False
     back.GetKeyCode.return_value = wx.WXK_BACK
-    browser.Close = Mock()
+    browser._really_close = Mock()
     BookChapterDialog._on_key(browser, back)
-    browser.Close.assert_called_once()
-    reader = type("Reader", (), {"Close": Mock()})()
+    browser._really_close.assert_called_once()
+    reader = type("Reader", (), {"_really_close": Mock()})()
     BookChapterTextDialog._on_key(reader, back)
-    reader.Close.assert_called_once()
+    reader._really_close.assert_called_once()
 
 
 def test_chapter_enter_hook_opens_reader_and_voice_finishes_or_advances():

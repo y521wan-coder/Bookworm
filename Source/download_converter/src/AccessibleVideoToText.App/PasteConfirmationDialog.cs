@@ -31,7 +31,7 @@ public sealed record PasteDecision(bool ConvertVideos, bool TranscribeVideos, bo
     }
 }
 
-public sealed class PasteConfirmationDialog : Form
+public sealed class PasteConfirmationDialog : ArrowFocusForm
 {
     private readonly RadioButton convertOnly = new();
     private readonly RadioButton convertAndTranscribe = new();

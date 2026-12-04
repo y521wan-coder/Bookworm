@@ -5,7 +5,7 @@ public sealed record DownloadChoiceOption(string Value, string Label)
     public override string ToString() => Label;
 }
 
-public sealed class QualitySelectionDialog : Form
+public sealed class QualitySelectionDialog : ArrowFocusForm
 {
     private readonly ComboBox choices = new();
 
@@ -82,7 +82,7 @@ public sealed class QualitySelectionDialog : Form
     public string Preference => (choices.SelectedItem as DownloadChoiceOption)?.Value ?? "best";
 }
 
-public sealed class BatchDownloadConfirmationDialog : Form
+public sealed class BatchDownloadConfirmationDialog : ArrowFocusForm
 {
     private readonly ComboBox choices = new();
 
@@ -161,7 +161,7 @@ public sealed class BatchDownloadConfirmationDialog : Form
     public string Choice => (choices.SelectedItem as DownloadChoiceOption)?.Value ?? string.Empty;
 }
 
-public sealed class GenericDownloadConfirmationDialog : Form
+public sealed class GenericDownloadConfirmationDialog : ArrowFocusForm
 {
     private readonly RadioButton first = new();
     private readonly RadioButton all = new();

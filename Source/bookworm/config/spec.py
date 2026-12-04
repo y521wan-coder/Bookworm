@@ -5,6 +5,7 @@ from io import StringIO
 config_spec = StringIO(
     """
 [general]
+    start_on_login = boolean(default=False)
     language = string(default="default")
     announce_ui_messages = boolean(default=True)
     show_file_name_as_title = boolean(default=False)
@@ -26,7 +27,7 @@ config_spec = StringIO(
     favorites_json = string(default="[]")
     search_history_json = string(default="[]")
 [recorder]
-    mode = option("mic", "system", "tab", default="mic")
+    mode = option("mic", "system", "screen_system", "screen_mic", "tab", default="mic")
     device_id = string(default="")
     duration_minutes = integer(default=120, min=1, max=1440)
     folder = string(default="")

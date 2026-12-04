@@ -44,6 +44,13 @@ internal sealed class SimplePrompt : Window
         panel.Children.Add(buttons);
 
         Content = panel;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (ArrowFocusNavigation.KeepOnAction(e))
+            {
+                e.Handled = true;
+            }
+        };
         Loaded += (_, _) => _textBox.Focus();
     }
 }

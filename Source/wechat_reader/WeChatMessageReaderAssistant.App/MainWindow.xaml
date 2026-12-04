@@ -5,6 +5,7 @@
         WindowStartupLocation="CenterScreen"
         MinHeight="520" MinWidth="820"
         FocusManager.FocusedElement="{Binding ElementName=SpeechBackendComboBox}"
+        PreviewKeyDown="Window_PreviewKeyDown"
         AutomationProperties.Name="飞船消息朗读助手主窗口"
         AutomationProperties.HelpText="这是飞船消息朗读助手主窗口。日常只显示朗读方式、语速、音量、保存和退出。测试诊断工具默认收起，可在故障诊断和测试工具里展开。">
     <Window.InputBindings>

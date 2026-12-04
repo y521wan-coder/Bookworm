@@ -228,7 +228,7 @@ def test_ai_result_and_timeout_use_distinct_cues(monkeypatch):
     monkeypatch.setattr(ai_search_gui.wx, "MessageBox", Mock())
     dialog = SimpleNamespace(
         _closing=False, IsBeingDeleted=lambda: False,
-        search_button=Mock(), SetTitle=Mock(), status=Mock(),
+        SetTitle=Mock(), status=Mock(),
         question=Mock(), pending=[], _update_attachments=Mock(),
         _refresh_balance=Mock(), _show_result=Mock(),
     )

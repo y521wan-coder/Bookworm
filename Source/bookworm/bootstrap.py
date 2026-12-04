@@ -18,6 +18,7 @@ from bookworm.commandline_handler import (
 from bookworm.config import setup_config
 from bookworm.database import init_database
 from bookworm.document.uri import DocumentUri
+from bookworm.gui.arrow_navigation import ArrowFocusApp
 from bookworm.gui.book_viewer import BookViewerWindow
 from bookworm.gui.settings import show_file_association_dialog
 from bookworm.i18n import setup_i18n
@@ -126,7 +127,7 @@ class BenchmarkSubcommandHandler(BaseSubcommandHandler):
         return LauncherSubcommandHandler.handle_commandline_args(args)
 
 
-class BookwormApp(wx.App):
+class BookwormApp(ArrowFocusApp):
     """The application class."""
 
     def OnInit(self):
@@ -192,6 +193,8 @@ def init_app_and_run_main_loop():
     with single_instance.claim_instance(timeout_ms=15000 if restarting else 0) as primary:
         if primary:
             return _run_gui()
+        if appinfo.args.start_in_tray:
+            return
         is_file_request = appinfo.args.subcommand_cls is LauncherSubcommandHandler and not restarting
         if is_file_request:
             filename = appinfo.args.filename
@@ -229,8 +232,13 @@ def _run_gui():
 
     log.info("Preparing to show the application GUI.")
     app.SetTopWindow(mainFrame)
-    mainFrame.Show(True)
-    app_window_shown.send(mainFrame)
+    if appinfo.args.start_in_tray:
+        if not mainFrame.hide_to_tray():
+            log.warning("Could not install the startup tray icon, showing the main window.")
+            mainFrame.restore_from_tray()
+    else:
+        mainFrame.show_main_window()
+        app_window_shown.send(mainFrame)
     receiver = nullcontext()
     if sys.platform == "win32":
         from bookworm.platforms.win32.single_instance import receive_open_requests

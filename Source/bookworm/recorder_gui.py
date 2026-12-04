@@ -9,11 +9,12 @@ import wx
 
 from bookworm import config
 from bookworm.feedback_sounds import play_cue
-from bookworm.recorder import RecorderSession, input_devices, suggested_path
+from bookworm.recorder import RecorderSession, SCREEN_MODES, input_devices, suggested_path
 from bookworm.recorder_hotkeys import ACTIONS, ACTION_LABELS, hotkey_name
+from bookworm.background_window import hide_to_tray
 
 
-MODE_VALUES = ("mic", "system")
+MODE_VALUES = ("mic", "system", "screen_system", "screen_mic")
 
 
 def normalize_mode(value):
@@ -22,7 +23,7 @@ def normalize_mode(value):
 
 
 class RecorderWindow(wx.Frame):
-    MODES = ("麦克风录音", "电脑全部声音内录")
+    MODES = ("麦克风录音", "电脑全部声音内录", "电脑全部声音录屏", "麦克风声音录屏")
     CUE_SETTLE_SECONDS = 0.3
 
     def __init__(self, parent):
@@ -36,7 +37,7 @@ class RecorderWindow(wx.Frame):
             config.save()
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
-        self.mode = wx.RadioBox(panel, label="录音来源", choices=self.MODES)
+        self.mode = wx.RadioBox(panel, label="录音或录屏来源", choices=self.MODES)
         self.mode.SetSelection(MODE_VALUES.index(saved_mode))
         layout.Add(self.mode, 0, wx.EXPAND | wx.ALL, 8)
         layout.Add(wx.StaticText(panel, label="录音设备"), 0, wx.LEFT, 8)
@@ -47,9 +48,10 @@ class RecorderWindow(wx.Frame):
         self.duration = wx.SpinCtrl(panel, min=1, max=1440, initial=int(self.settings["duration_minutes"]))
         duration_row.Add(self.duration)
         layout.Add(duration_row, 0, wx.ALL, 8)
-        layout.Add(wx.StaticText(panel, label="保存为 MP3"), 0, wx.LEFT, 8)
+        self.format_label = wx.StaticText(panel, label="保存为 MP3")
+        layout.Add(self.format_label, 0, wx.LEFT, 8)
         path_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.path = wx.TextCtrl(panel, value=str(suggested_path(self.settings["folder"])))
+        self.path = wx.TextCtrl(panel, value=str(suggested_path(self.settings["folder"], saved_mode)))
         path_row.Add(self.path, 1, wx.RIGHT, 6)
         browse = wx.Button(panel, label="选择保存位置...")
         path_row.Add(browse)
@@ -94,12 +96,18 @@ class RecorderWindow(wx.Frame):
 
     def _key(self, event):
         if event.GetKeyCode() == wx.WXK_BACK and not isinstance(wx.Window.FindFocus(), wx.TextCtrl):
-            self.Hide()
+            hide_to_tray(self)
         else:
             event.Skip()
 
     def _mode_changed(self, _event):
         mode = MODE_VALUES[self.mode.GetSelection()]
+        suffix = ".mp4" if mode in SCREEN_MODES else ".mp3"
+        self.format_label.SetLabel("保存为 MP4" if mode in SCREEN_MODES else "保存为 MP3")
+        if _event is not None:
+            current = Path(self.path.GetValue())
+            if self.path.GetValue().strip():
+                self.path.SetValue(str(current.with_suffix(suffix)))
         try:
             self.devices = input_devices(mode)
         except Exception as exc:
@@ -114,7 +122,7 @@ class RecorderWindow(wx.Frame):
         if not self.devices:
             self.status.SetLabel("没有可用的录音设备。")
         else:
-            self.status.SetLabel("未开始录音")
+            self.status.SetLabel("未开始录屏" if mode in SCREEN_MODES else "未开始录音")
         if _event is not None:
             self._save_settings(None)
 
@@ -141,8 +149,11 @@ class RecorderWindow(wx.Frame):
 
     def _browse(self, _event):
         current = Path(self.path.GetValue())
-        with wx.FileDialog(self, "保存录音", defaultDir=str(current.parent), defaultFile=current.name,
-                           wildcard="MP3 音频 (*.mp3)|*.mp3", style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dialog:
+        screen = MODE_VALUES[self.mode.GetSelection()] in SCREEN_MODES
+        title = "保存录屏" if screen else "保存录音"
+        wildcard = "MP4 视频 (*.mp4)|*.mp4" if screen else "MP3 音频 (*.mp3)|*.mp3"
+        with wx.FileDialog(self, title, defaultDir=str(current.parent), defaultFile=current.name,
+                           wildcard=wildcard, style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dialog:
             if dialog.ShowModal() == wx.ID_OK:
                 self.path.SetValue(dialog.GetPath())
                 self._save_settings(None)
@@ -179,7 +190,7 @@ class RecorderWindow(wx.Frame):
         self.pause_button.Disable()
         self.resume_button.Disable()
         self.stop_button.Enable()
-        self.status.SetLabel("正在启动录音...")
+        self.status.SetLabel("正在启动录屏..." if mode in SCREEN_MODES else "正在启动录音...")
 
     def _pause(self, _event):
         if self.session and self.session.pause():
@@ -200,7 +211,8 @@ class RecorderWindow(wx.Frame):
     def _stop(self, _event):
         if self.session and not self.session.done_event.is_set():
             self.session.stop()
-            self.status.SetLabel("正在停止并保存录音...")
+            screen = self.session.mode in SCREEN_MODES
+            self.status.SetLabel("正在停止并保存录屏..." if screen else "正在停止并保存录音...")
             self.stop_button.Disable()
             self.pause_button.Disable()
             self.resume_button.Disable()
@@ -209,7 +221,8 @@ class RecorderWindow(wx.Frame):
         if self.session and self.session.started is not None and not self.session.done_event.is_set() and not self.session.stop_event.is_set():
             seconds = int(self.session.active_elapsed())
             if not self.session.paused:
-                self.status.SetLabel(f"录音中，已录制 {seconds // 60} 分 {seconds % 60} 秒")
+                label = "录屏中" if self.session.mode in SCREEN_MODES else "录音中"
+                self.status.SetLabel(f"{label}，已录制 {seconds // 60} 分 {seconds % 60} 秒")
 
     def _update(self, state, message):
         if self.IsBeingDeleted():
@@ -223,7 +236,10 @@ class RecorderWindow(wx.Frame):
             self.pause_button.Enable(state == "recording")
             self.resume_button.Enable(state == "paused")
             return
-        result_label = "录音已保存：" + message if state == "done" else "录音失败：" + message
+        session = getattr(self, "session", None)
+        screen = session is not None and session.mode in SCREEN_MODES
+        kind = "录屏" if screen else "录音"
+        result_label = kind + "已保存：" + message if state == "done" else kind + "失败：" + message
         self.mode.Enable()
         self.duration.Enable()
         self.path.Enable()
@@ -236,8 +252,9 @@ class RecorderWindow(wx.Frame):
 
     def _close(self, event):
         if event.CanVeto():
-            self.Hide()
-            event.Veto()
+            if not hide_to_tray(self, event):
+                self.Hide()
+                event.Veto()
         else:
             self.timer.Stop()
             event.Skip()

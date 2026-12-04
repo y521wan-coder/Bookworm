@@ -13,6 +13,8 @@ using System.Windows.Threading;
 using LanzouAccessibleClient.App.Models;
 using LanzouAccessibleClient.App.Services;
 using Microsoft.Win32;
+using System.ComponentModel;
+using System.Windows.Forms;
 using Clipboard = System.Windows.Clipboard;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
@@ -27,6 +29,8 @@ public partial class MainWindow : Window
     private readonly SecureCredentialStore _credentialStore = new();
     private readonly Stack<long> _folderStack = new();
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly NotifyIcon _trayIcon = new();
+    private bool _reallyExiting;
     private bool _contextMenuOpenQueued;
     private List<LanzouItem>? _cloudClipboard;
     private bool _cloudClipboardIsCut;
@@ -52,6 +56,15 @@ public partial class MainWindow : Window
         Title = $"{AppInfo.ProductName} {AppInfo.DisplayVersion}";
         DataContext = this;
         Loaded += MainWindow_Loaded;
+        Closing += MainWindow_Closing;
+        Closed += (_, _) => _trayIcon.Dispose();
+        _trayIcon.Icon = System.Drawing.SystemIcons.Application;
+        _trayIcon.Text = "飞船蓝奏云，正在后台运行";
+        var trayMenu = new ContextMenuStrip();
+        trayMenu.Items.Add("打开飞船蓝奏云", null, (_, _) => Dispatcher.BeginInvoke(RestoreFromTray));
+        trayMenu.Items.Add("退出飞船蓝奏云", null, (_, _) => Dispatcher.BeginInvoke(RequestExit));
+        _trayIcon.ContextMenuStrip = trayMenu;
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.BeginInvoke(RestoreFromTray);
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -136,7 +149,32 @@ public partial class MainWindow : Window
         var win = new SupportWindow { Owner = this };
         win.ShowDialog();
     }
-    private void ExitMenuItem_Click(object sender, RoutedEventArgs e) => Close();
+    private void ExitMenuItem_Click(object sender, RoutedEventArgs e) => RequestExit();
+
+    private void MainWindow_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_reallyExiting) return;
+        e.Cancel = true;
+        _trayIcon.Visible = true;
+        ShowInTaskbar = false;
+        Hide();
+    }
+
+    private void RestoreFromTray()
+    {
+        ShowInTaskbar = true;
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+        _trayIcon.Visible = false;
+    }
+
+    private void RequestExit()
+    {
+        _reallyExiting = true;
+        _trayIcon.Visible = false;
+        Close();
+    }
     private void ShowLoginMenuItem_Click(object sender, RoutedEventArgs e) => ShowLoginPanel();
 
     private async void FilesGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e) => await OpenSelectedFolderAsync();
@@ -202,6 +240,12 @@ public partial class MainWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (ArrowFocusNavigation.KeepOnAction(e))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (IsExplorerBrowseMode && e.Key == Key.Tab)
         {
             // 资源管理器浏览模式下，Tab 在文件列表和“支持一下”之间切换

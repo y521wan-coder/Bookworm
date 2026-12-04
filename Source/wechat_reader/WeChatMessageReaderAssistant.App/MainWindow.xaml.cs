@@ -12,6 +12,8 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Forms;
 using System.Windows.Threading;
 using WeChatMessageReaderAssistant.App.Services;
@@ -20,8 +22,26 @@ namespace WeChatMessageReaderAssistant.App;
 
 public partial class MainWindow : Window
 {
+	private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+	{
+		if (Keyboard.Modifiers == ModifierKeys.None
+			&& e.Key is Key.Up or Key.Down or Key.Left or Key.Right
+			&& (Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase
+				and not System.Windows.Controls.RadioButton
+				and not System.Windows.Controls.Primitives.RepeatButton
+				or System.Windows.Controls.Expander))
+		{
+			e.Handled = true;
+		}
+	}
+
 	[DllImport("user32.dll")]
 	private static extern bool SetForegroundWindow(IntPtr windowHandle);
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+	private static extern uint RegisterWindowMessageW(string messageName);
+
+	private static readonly uint RepeatLatestMessageId = RegisterWindowMessageW("Feichuan.WeChatReader.RepeatLatest.v1");
 
 	private readonly SpeechService _speechService;
 
@@ -48,6 +68,8 @@ public partial class MainWindow : Window
 	private ContextMenuStrip? _trayMenu;
 
 	private readonly HashSet<string> _seenWeChatChatMessages = new HashSet<string>();
+
+	private string _latestWeChatSpeakText = string.Empty;
 
 	private bool _isListening;
 
@@ -132,6 +154,10 @@ public partial class MainWindow : Window
 		ExitCommand = new RelayCommand(RequestExit);
 		base.DataContext = this;
 		InitializeComponent();
+		base.SourceInitialized += delegate
+		{
+			HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(HandleBookwormMessage);
+		};
 		_speechService = new SpeechService();
 		_notificationService = new NotificationListenerService();
 		_weChatWindowService = new WeChatWindowAutomationService();
@@ -409,6 +435,35 @@ public partial class MainWindow : Window
 		AppendNotificationLog(text);
 	}
 
+	private IntPtr HandleBookwormMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+	{
+		if (RepeatLatestMessageId == 0 || (uint)message != RepeatLatestMessageId)
+		{
+			return IntPtr.Zero;
+		}
+		handled = true;
+		RepeatLatestWeChatMessage();
+		return new IntPtr(1);
+	}
+
+	private async void RepeatLatestWeChatMessage()
+	{
+		try
+		{
+			string text = _latestWeChatSpeakText;
+			if (string.IsNullOrWhiteSpace(text))
+			{
+				text = "暂时没有可重新朗读的微信消息。";
+			}
+			ApplySpeechBackendFromUi(showStatus: false);
+			await _speechService.SpeakAsync(text, (int)RateSlider.Value, (int)VolumeSlider.Value);
+		}
+		catch (Exception ex)
+		{
+			SetStatus("重新朗读微信消息失败：" + ex.Message);
+		}
+	}
+
 	private async void SpeakCurrentText()
 	{
 		try
@@ -610,6 +665,10 @@ public partial class MainWindow : Window
 	{
 		string message2 = FormatNotificationLog(message);
 		AppendNotificationLog(message2);
+		if (message.IsProbablyWeChat && !string.IsNullOrWhiteSpace(message.SpeakText))
+		{
+			_latestWeChatSpeakText = message.SpeakText.Trim();
+		}
 		if (message.IsProbablyWeChat && AutoReadWeChatCheckBox.IsChecked == true)
 		{
 			await _speechService.SpeakAsync(message.SpeakText, (int)RateSlider.Value, (int)VolumeSlider.Value);
@@ -732,6 +791,7 @@ public partial class MainWindow : Window
 					MarkWeChatMessageAsSeen(message);
 					continue;
 				}
+				_latestWeChatSpeakText = speakText;
 				AppendNotificationLog($"微信聊天新文字消息：聊天：{message.ChatName}；内容：{message.Text}；朗读：{speakText}；标识：{message.StableKey}");
 				try
 				{
