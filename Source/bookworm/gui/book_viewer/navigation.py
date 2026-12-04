@@ -49,6 +49,9 @@ class NavigationProvider:
         if not self.reader.ready:
             return
         key_code = event.GetKeyCode()
+        if key_code == wx.WXK_BACK:
+            # Backspace leaves a window layer through its char hook.
+            return
         if isinstance(self._nav_ctrl, wx.TextCtrl) and key_code in {
             wx.WXK_UP,
             wx.WXK_DOWN,
@@ -64,7 +67,7 @@ class NavigationProvider:
                     elif modifiers == wx.MOD_CONTROL | wx.MOD_SHIFT:
                         self.reader.pop_navigation_stack()
                         return
-            # Space, Enter and Backspace are page-navigation commands only
+            # Space and Enter are page-navigation commands only
             # when pressed on their own. In particular, the global speech
             # hotkey ends in Space and its key-up event also reaches the
             # focused text control when the main window is in the foreground.
@@ -109,19 +112,11 @@ class NavigationProvider:
         if not self.reader.ready:
             return
         keycode = event.KeyCode
-        if (
-            keycode in NAV_BACKWORD_KEYS
-            and self.view is not None
-            and self.view.show_chapter_folder_list()
-        ):
+        if keycode in NAV_BACKWORD_KEYS:
             return
         if keycode in NAV_FOREWORD_KEYS:
             if self.view is None or self.view.can_advance_from_chapter_content():
                 self.reader.go_to_next()
-        elif keycode in NAV_BACKWORD_KEYS:
-            if not self.reader.go_to_prev() and self.view is not None:
-                self.view.unloadCurrentEbook()
-                self.view.contentTextCtrl.SetFocus()
         else:
             raise ValueError(f"KeyCode: {keycode} is not a content navigation key")
 

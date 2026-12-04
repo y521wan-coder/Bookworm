@@ -89,6 +89,6 @@ class GlobalHotkeySettingsDialog(wx.Dialog):
             wx.MessageBox(str(exc), "无法设置快捷键", wx.OK | wx.ICON_ERROR, self)
             return
         summary = "\n".join(f"{self.action_labels[action]}：{hotkey_name(self.pending[action])}" for action in self.actions)
-        wx.MessageBox("热键设置成功，已保存，下次启动自动生效。\n" + summary,
+        wx.MessageBox("热键设置成功，已立即生效，下次启动自动恢复。\n" + summary,
                       self.manager.title + "全局快捷键", wx.OK | wx.ICON_INFORMATION, self)
         self.EndModal(wx.ID_OK)

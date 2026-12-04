@@ -81,6 +81,7 @@ def test_zdsr_forum_login_uses_official_contract_without_app_secret(monkeypatch)
             "seckey": "private-secret",
             "screenname": "飞船争渡网",
         },
+        raising=False,
     )
 
     page = zdsr_forum.ZdsrForumClient(session=session).login("user", "password")
@@ -742,7 +743,6 @@ def test_open_topic_keeps_list_focus_during_fetch_and_selects_first_floor(monkey
 
 def test_menu_opens_in_app_forum_dialog(monkeypatch):
     calls = []
-    monkeypatch.setattr(zdsr_forum, "APP_CONFIG", {"appkey": "a", "seckey": "s"})
 
     class FakeDialog:
         def __init__(self, parent):
@@ -764,13 +764,13 @@ def test_menu_opens_in_app_forum_dialog(monkeypatch):
     view.notify_user.assert_not_called()
 
 
-def test_missing_embedded_manifest_is_reported(monkeypatch):
-    monkeypatch.setattr(zdsr_forum, "APP_CONFIG", {})
+def test_forum_opens_without_private_manifest(monkeypatch):
+    dialog = Mock()
+    monkeypatch.setattr(zdsr_forum, "ZdsrForumDialog", Mock(return_value=dialog))
     view = SimpleNamespace(notify_user=Mock())
 
-    assert zdsr_forum.open_forum(view) is False
-    view.notify_user.assert_called_once_with(
-        "争渡论坛配置缺失",
-        "当前内核没有集成争渡论坛应用配置，请联系软件作者。",
-        icon=wx.ICON_ERROR,
-    )
+    assert not hasattr(zdsr_forum, "APP_CONFIG")
+    assert zdsr_forum.open_forum(view) is True
+    dialog.Show.assert_called_once_with()
+    dialog.Raise.assert_called_once_with()
+    view.notify_user.assert_not_called()

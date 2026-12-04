@@ -115,9 +115,8 @@ class ViewPageAsImageDialog(wx.Dialog):
     def onKeyUp(self, event):
         code = event.GetKeyCode()
         if code == wx.WXK_BACK and not event.HasAnyModifiers():
-            if not self.reader.go_to_prev():
-                self.Close()
-                self.Destroy()
+            self.Close()
+            self.Destroy()
             return
         event.Skip()
         if code == wx.WXK_ESCAPE:

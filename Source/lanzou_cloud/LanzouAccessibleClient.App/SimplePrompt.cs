@@ -46,6 +46,14 @@ internal sealed class SimplePrompt : Window
         Content = panel;
         PreviewKeyDown += (_, e) =>
         {
+            if (e.Key == System.Windows.Input.Key.Back &&
+                System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.None &&
+                !(_textBox.IsKeyboardFocusWithin && !_textBox.IsReadOnly))
+            {
+                e.Handled = true;
+                Close();
+                return;
+            }
             if (ArrowFocusNavigation.KeepOnAction(e))
             {
                 e.Handled = true;

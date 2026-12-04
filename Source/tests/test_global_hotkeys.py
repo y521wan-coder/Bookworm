@@ -122,6 +122,7 @@ def test_home_feature_and_recorder_hotkeys_restore_together_from_existing_profil
     window = Window()
     calls = []
     window._on_home_hotkey = calls.append
+    window._on_ebook_feature_hotkey = Mock()
     replay = Mock()
     monkeypatch.setattr(wechat_reader, "repeat_latest_message", replay)
 
@@ -131,6 +132,14 @@ def test_home_feature_and_recorder_hotkeys_restore_together_from_existing_profil
     try:
         assert not home.registered
         assert not feature.registered
+        assert feature.actions == (
+            "wechat_repeat_latest", "open_local_ebook", "open_chapter_folder",
+            "search_download_ebooks",
+        )
+        assert tuple(feature.action_labels[action] for action in feature.actions[1:]) == (
+            "打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...",
+        )
+        assert all(feature.current[action] is None for action in feature.actions[1:])
         assert not calls
         # Built-in services reload the profile after the main window creates the managers.
         config.conf.validate_and_write()
@@ -138,6 +147,9 @@ def test_home_feature_and_recorder_hotkeys_restore_together_from_existing_profil
         home.apply_all({**home.current, "forum": forum_key})
         home.apply("music", (11, "F9"))
         feature.apply("wechat_repeat_latest", (11, "F8"))
+        feature.apply("open_local_ebook", (11, "F11"))
+        with pytest.raises(ValueError, match="另一个操作"):
+            feature.apply("open_chapter_folder", feature.current["open_local_ebook"])
         with pytest.raises(ValueError, match="占用"):
             home.apply("exit", feature.current["wechat_repeat_latest"])
         with pytest.raises(ValueError, match="占用"):
@@ -160,8 +172,9 @@ def test_home_feature_and_recorder_hotkeys_restore_together_from_existing_profil
     feature = window._feature_hotkeys
     try:
         assert home.registered == {"forum", "music"}
-        assert feature.registered == {"wechat_repeat_latest"}
+        assert feature.registered == {"wechat_repeat_latest", "open_local_ebook"}
         assert feature.current["wechat_repeat_latest"] == (11, "F8")
+        assert feature.current["open_local_ebook"] == (11, "F11")
         assert home.current["forum"] == forum_key
         assert window._recorder_hotkeys.registered == set(window._recorder_hotkeys.actions)
         for action in ("music", "forum"):
@@ -171,6 +184,9 @@ def test_home_feature_and_recorder_hotkeys_restore_together_from_existing_profil
         key_id = feature.ids["wechat_repeat_latest"]
         window.handlers[key_id](SimpleNamespace(GetId=lambda: key_id))
         replay.assert_called_once_with()
+        key_id = feature.ids["open_local_ebook"]
+        window.handlers[key_id](SimpleNamespace(GetId=lambda: key_id))
+        window._on_ebook_feature_hotkey.assert_called_once_with(0)
         home.apply("forum", None)
         assert home.registered == {"music"}
         assert config.conf["home_hotkeys"]["forum_key"] == ""

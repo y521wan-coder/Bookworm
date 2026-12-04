@@ -48,12 +48,6 @@ FORUM_HOME_ITEMS = ("分类排行", "板块大厅", "个人中心", "争渡足�
 ANNOUNCEMENT_THREAD_TITLES = frozenset({"争渡大讲堂录音汇总"})
 PERSONAL_ITEMS = ("我发表的主题", "我参与的主题", "我的关注", "我的粉丝", "消息")
 
-try:
-    from bookworm._private_zdsr_forum import APP_CONFIG
-except ImportError:
-    APP_CONFIG = {}
-
-
 class ForumError(RuntimeError):
     """Base error raised by the accessible forum client."""
 
@@ -237,11 +231,6 @@ def make_page_navigation(page):
         links.append(ForumLink("下一页", page_url(current + 1)))
     links.append(ForumLink(f"页数跳转 当前第{current}页 共{last}页", "menu:pagejump"))
     return tuple(links)
-
-
-def has_embedded_credentials():
-    """Report whether the frozen kernel contains the private app manifest."""
-    return bool(APP_CONFIG.get("appkey", "").strip() and APP_CONFIG.get("seckey", "").strip())
 
 
 def _credential_module():
@@ -1189,7 +1178,7 @@ class ZdsrForumDialog(wx.Dialog):
                 return
         if key == wx.WXK_BACK and not event.HasAnyModifiers():
             focused = wx.Window.FindFocus()
-            if not isinstance(focused, wx.TextCtrl) or not focused.IsEditable():
+            if not (focused is not None and hasattr(focused, "IsEditable") and focused.IsEditable()):
                 self._on_back(event)
                 return
         if key == wx.WXK_ESCAPE and config.conf["zdsr_forum"]["escape_closes"]:
@@ -1373,11 +1362,14 @@ class ZdsrForumDialog(wx.Dialog):
             self.status.SetLabel("已返回本主题的楼层列表。")
             return
         if not self._history:
-            self._on_close(_event)
+            self.Close()
             return
         page, menu_kind, selection = self._history.pop()
         self._show_page(page, menu_kind=menu_kind, selection=selection)
         self.status.SetLabel("已返回上一页。")
+
+    def navigate_back(self):
+        self._on_back(None)
 
     def _on_refresh(self, _event):
         if self._menu_kind in ("争渡足迹", "最近浏览", "我的收藏"):
@@ -1910,13 +1902,6 @@ class ZdsrForumDialog(wx.Dialog):
 
 def open_forum(view):
     """Show the in-app, authenticated forum reader."""
-    if not has_embedded_credentials():
-        view.notify_user(
-            "争渡论坛配置缺失",
-            "当前内核没有集成争渡论坛应用配置，请联系软件作者。",
-            icon=wx.ICON_ERROR,
-        )
-        return False
     from bookworm.background_window import is_alive
 
     dialog = getattr(view, "_forum_window", None)

@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 from unittest.mock import Mock
 
 from bookworm import lanzou_cloud
@@ -15,6 +16,19 @@ def test_source_launch_passes_toolbox_profile(monkeypatch):
     assert args == ([str(client)],)
     assert kwargs["cwd"] == client.parent
     assert Path(kwargs["env"]["BOOKWORM_LANZOU_DATA"]) == source / ".appdata" / "lanzou_cloud"
+
+
+def test_source_launch_gives_client_the_toolbox_window(monkeypatch):
+    launch = Mock()
+    parent = Mock()
+    parent.GetHandle.return_value = 12345
+    monkeypatch.setattr(lanzou_cloud.subprocess, "Popen", launch)
+
+    lanzou_cloud.open_lanzou_cloud(parent)
+
+    env = launch.call_args.kwargs["env"]
+    assert env["BOOKWORM_MAIN_WINDOW_HANDLE"] == "12345"
+    assert env["BOOKWORM_MAIN_PROCESS_ID"] == str(os.getpid())
 
 
 def test_failed_launch_reports_error_to_home_window(monkeypatch):

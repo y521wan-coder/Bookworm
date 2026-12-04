@@ -24,6 +24,18 @@ public partial class MainWindow : Window
 {
 	private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
 	{
+		if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Back)
+		{
+			if (Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false } or
+				System.Windows.Controls.PasswordBox or
+				System.Windows.Controls.ComboBox { IsEditable: true })
+				return;
+			e.Handled = true;
+			HideToNotificationArea(showTip: false);
+			ReturnToBookworm();
+			return;
+		}
+
 		if (Keyboard.Modifiers == ModifierKeys.None
 			&& e.Key is Key.Up or Key.Down or Key.Left or Key.Right
 			&& (Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase
@@ -37,6 +49,34 @@ public partial class MainWindow : Window
 
 	[DllImport("user32.dll")]
 	private static extern bool SetForegroundWindow(IntPtr windowHandle);
+
+	[DllImport("user32.dll")]
+	private static extern bool IsWindow(IntPtr windowHandle);
+
+	[DllImport("user32.dll")]
+	private static extern bool ShowWindow(IntPtr windowHandle, int command);
+
+	[DllImport("user32.dll")]
+	private static extern uint GetWindowThreadProcessId(IntPtr windowHandle, out uint processId);
+
+	private static void ReturnToBookworm()
+	{
+		var args = Environment.GetCommandLineArgs();
+		var parentArgument = args.FirstOrDefault(arg => arg.StartsWith("--bookworm-window=", StringComparison.Ordinal));
+		var processArgument = args.FirstOrDefault(arg => arg.StartsWith("--bookworm-parent-pid=", StringComparison.Ordinal));
+		if (parentArgument == null || processArgument == null ||
+			!long.TryParse(parentArgument.Split('=')[1], out var parentHandle) ||
+			!uint.TryParse(processArgument.Split('=')[1], out var expectedProcessId))
+			return;
+		var window = new IntPtr(parentHandle);
+		if (!IsWindow(window))
+			return;
+		GetWindowThreadProcessId(window, out var actualProcessId);
+		if (actualProcessId != expectedProcessId)
+			return;
+		ShowWindow(window, 9);
+		SetForegroundWindow(window);
+	}
 
 	[DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
 	private static extern uint RegisterWindowMessageW(string messageName);
@@ -258,11 +298,7 @@ public partial class MainWindow : Window
 				base.Dispatcher.BeginInvoke((Action)delegate
 				{
 					HideToNotificationArea(showTip: true);
-					var parentArgument = Environment.GetCommandLineArgs().FirstOrDefault(arg => arg.StartsWith("--bookworm-window=", StringComparison.Ordinal));
-					if (parentArgument != null && long.TryParse(parentArgument.Split('=')[1], out var parentHandle) && parentHandle != 0)
-					{
-						SetForegroundWindow(new IntPtr(parentHandle));
-					}
+					ReturnToBookworm();
 				}, DispatcherPriority.ApplicationIdle);
 			}
 		};

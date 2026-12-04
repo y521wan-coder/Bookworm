@@ -129,6 +129,21 @@ public sealed class MainForm : ArrowFocusForm
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.Back)
+        {
+            if (linkInput.ContainsFocus || IsEditableInput(FocusedChild()))
+                return base.ProcessCmdKey(ref msg, keyData);
+
+            if (taskTabs.ContainsFocus)
+                linkInput.Focus();
+            else
+            {
+                HideToTray();
+                ToolboxWindowFocus.ReturnToToolbox();
+            }
+            return true;
+        }
+
         if (IsProcessing && IsPhysicalNumpad8(msg, keyData))
         {
             AnnounceCurrentTaskProgress();
@@ -2685,6 +2700,7 @@ public sealed class MainForm : ArrowFocusForm
         {
             eventArgs.Cancel = true;
             HideToTray();
+            ToolboxWindowFocus.ReturnToToolbox();
             return;
         }
 

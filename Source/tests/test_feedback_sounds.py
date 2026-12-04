@@ -1,5 +1,6 @@
 """The approved sound pack remains playable and audio faults stay nonfatal."""
 
+import os
 import wave
 from pathlib import Path
 from unittest.mock import Mock
@@ -87,3 +88,21 @@ def test_downloader_receives_override_paths_before_any_import(tmp_path, monkeypa
     env = launch.call_args.kwargs["env"]
     assert env["BOOKWORM_DOWNLOAD_COMPLETE_WAV"] == str(feedback_sounds.custom_path("downloader_complete"))
     assert env["BOOKWORM_DOWNLOAD_FAILURE_WAV"] == str(feedback_sounds.custom_path("downloader_failure"))
+
+
+def test_downloader_receives_toolbox_window_handle(tmp_path, monkeypatch):
+    from bookworm import download_converter
+
+    executable = tmp_path / "downloader.exe"
+    executable.touch()
+    monkeypatch.setattr(download_converter, "downloader_executable", lambda: executable)
+    launch = Mock()
+    monkeypatch.setattr(download_converter.subprocess, "Popen", launch)
+    parent = Mock()
+    parent.GetHandle.return_value = 12345
+
+    download_converter.open_download_converter(parent)
+
+    env = launch.call_args.kwargs["env"]
+    assert env["BOOKWORM_MAIN_WINDOW_HANDLE"] == "12345"
+    assert env["BOOKWORM_MAIN_PROCESS_ID"] == str(os.getpid())

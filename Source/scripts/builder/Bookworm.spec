@@ -2,10 +2,23 @@
 
 
 from pathlib import Path
+import os
 import site
 import shutil
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+
+def component_data(directory, destination):
+    """Bundle component payloads without copying local runtime data."""
+    excluded = {"logs", "settings", "user-config", ".appdata", "__pycache__"}
+    return [
+        (str(path), str(Path(destination) / path.relative_to(directory).parent))
+        for path in directory.rglob("*")
+        if path.is_file()
+        and not excluded.intersection(part.lower() for part in path.relative_to(directory).parts)
+        and path.suffix.lower() not in {".log", ".sqlite", ".sqlite3", ".db", ".key", ".pem"}
+    ]
 
 
 # Data files
@@ -26,6 +39,7 @@ BOOKWORM_RESOURCES = collect_data_files(
 )
 # alembic 
 root = Path("../../")
+COMPONENT_ROOT = Path(os.environ.get("BOOKWORM_COMPONENT_ROOT", str(root.resolve())))
 # pyxpdff_data searches for a file named default.xpdf in the site-packages directory
 # We need to also include this as a data file
 # TODO: Find a way to move this operation under pyxpdf_data
@@ -51,18 +65,18 @@ DATA_FILES += [
     (str(VLC_DIR / "README.txt"), "vlc"),
 ]
 VLC_BINARIES = [(str(VLC_DIR / name), "vlc") for name in ("libvlc.dll", "libvlccore.dll")]
-WECHAT_PUBLISH = root.resolve() / "wechat_reader" / "publish"
+WECHAT_PUBLISH = COMPONENT_ROOT / "wechat_reader" / "publish"
 if not (WECHAT_PUBLISH / "WeChatMessageReaderAssistant.exe").is_file():
     raise RuntimeError(f"Missing bundled WeChat reader. Run scripts/build_wechat_reader.ps1 first: {WECHAT_PUBLISH}")
-DATA_FILES.append((str(WECHAT_PUBLISH), "wechat_reader"))
-DOWNLOADER_PUBLISH = root.resolve() / "download_converter" / "publish"
+DATA_FILES += component_data(WECHAT_PUBLISH, "wechat_reader")
+DOWNLOADER_PUBLISH = COMPONENT_ROOT / "download_converter" / "publish"
 if not (DOWNLOADER_PUBLISH / "飞船下载转换工具.exe").is_file() or not (DOWNLOADER_PUBLISH / "feichuan-worker.exe").is_file():
     raise RuntimeError(f"Missing bundled downloader. Run scripts/build_download_converter.ps1 first: {DOWNLOADER_PUBLISH}")
-DATA_FILES.append((str(DOWNLOADER_PUBLISH), "download_converter"))
-LANZOU_PUBLISH = root.resolve() / "lanzou_cloud" / "publish"
+DATA_FILES += component_data(DOWNLOADER_PUBLISH, "download_converter")
+LANZOU_PUBLISH = COMPONENT_ROOT / "lanzou_cloud" / "publish"
 if not (LANZOU_PUBLISH / "飞船蓝奏云.exe").is_file():
     raise RuntimeError(f"Missing bundled Lanzou client. Run scripts/build_lanzou_cloud.ps1 first: {LANZOU_PUBLISH}")
-DATA_FILES.append((str(LANZOU_PUBLISH), "lanzou_cloud"))
+DATA_FILES += component_data(LANZOU_PUBLISH, "lanzou_cloud")
 for pkg_name in PACKAGES_WITH_DATA:
     DATA_FILES += collect_data_files(pkg_name)
 
@@ -113,6 +127,7 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        "bookworm._private_zdsr_forum",
         "bookworm.otau",
         "bookworm.updater",
         "bookworm.platforms.linux.updater",

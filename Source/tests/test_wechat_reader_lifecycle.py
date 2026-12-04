@@ -9,12 +9,46 @@ from bookworm.gui.book_viewer.menubar import MenubarProvider
 from bookworm import wechat_reader
 
 
-def test_window_close_hides_to_tray_without_exiting():
-    window = SimpleNamespace(_really_exiting=False, hide_to_tray=Mock())
+def test_window_close_returns_from_feature_to_home_before_hiding_to_tray():
+    window = SimpleNamespace(
+        _really_exiting=False, homeList=Mock(), _home_section="home",
+        return_to_home=Mock(), hide_to_tray=Mock(),
+    )
+    window.homeList.IsShown.return_value = False
+    event = wx.CloseEvent(wx.wxEVT_CLOSE_WINDOW)
+    MenubarProvider.onClose(window, event)
+    window.return_to_home.assert_called_once_with()
+    window.hide_to_tray.assert_not_called()
+    assert event.GetVeto()
+
+    window.homeList.IsShown.return_value = True
+    window._home_section = "ebooks"
+    event = wx.CloseEvent(wx.wxEVT_CLOSE_WINDOW)
+    MenubarProvider.onClose(window, event)
+    assert window.return_to_home.call_count == 2
+    window.hide_to_tray.assert_not_called()
+    assert event.GetVeto()
+
+    window._home_section = "home"
     event = wx.CloseEvent(wx.wxEVT_CLOSE_WINDOW)
     MenubarProvider.onClose(window, event)
     window.hide_to_tray.assert_called_once_with()
     assert event.GetVeto()
+
+
+def test_feature_close_hides_only_itself_and_returns_to_home():
+    feature = Mock()
+    other_feature = Mock()
+    tray = Mock()
+    tray.IsIconInstalled.return_value = True
+    owner = SimpleNamespace(_tray_icon=tray, _background_windows=[other_feature], return_to_home=Mock())
+    owner.background_windows = lambda: owner._background_windows
+
+    assert MenubarProvider.background_window(owner, feature)
+    assert owner._background_windows == [other_feature, feature]
+    feature.Hide.assert_called_once_with()
+    other_feature.Hide.assert_not_called()
+    owner.return_to_home.assert_called_once_with()
 
 
 def test_home_exit_uses_explicit_exit():

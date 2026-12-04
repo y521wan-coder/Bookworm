@@ -158,6 +158,7 @@ public partial class MainWindow : Window
         _trayIcon.Visible = true;
         ShowInTaskbar = false;
         Hide();
+        ToolboxWindowFocus.ReturnToToolbox();
     }
 
     private void RestoreFromTray()
@@ -240,6 +241,21 @@ public partial class MainWindow : Window
 
     private async void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key == Key.Back && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false } or
+                System.Windows.Controls.PasswordBox or
+                System.Windows.Controls.ComboBox { IsEditable: true })
+                return;
+
+            e.Handled = true;
+            if (IsExplorerBrowseMode && _folderStack.Count > 0)
+                await GoBackAsync();
+            else
+                Close();
+            return;
+        }
+
         if (ArrowFocusNavigation.KeepOnAction(e))
         {
             e.Handled = true;

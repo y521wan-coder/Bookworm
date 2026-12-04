@@ -548,7 +548,7 @@ class AudioMusicDialog(wx.Dialog):
 
     def _back(self):
         if not self._history:
-            self._really_close()
+            self.Close()
             return
         entries, songs, parent, label, selection = self._history.pop()
         if not label:
@@ -567,6 +567,9 @@ class AudioMusicDialog(wx.Dialog):
         if 0 <= selection < self.results.GetItemCount():
             self.results.Select(selection)
             self.results.EnsureVisible(selection)
+
+    def navigate_back(self):
+        self._back()
 
     def _more(self):
         parent = self._parent_entry

@@ -29,10 +29,28 @@ from .engine import (
     safe_folder_name,
     search_multiple_sources,
 )
-from .favorites import FavoriteBookStore
+from .favorites import FavoriteBookStore, OnlineReadingPositionStore
 from .storage import BookSourceStore, BookSourceValidationError
 
 log = logger.getChild(__name__)
+reading_positions = OnlineReadingPositionStore()
+
+
+def _last_read_chapters(results: list[SearchResult]) -> list[str]:
+    try:
+        return [f"(上次读到){position.chapter_name}" if position else ""
+                for position in reading_positions.get_many(results)]
+    except Exception:
+        log.exception("Could not read online book position")
+        return [""] * len(results)
+
+
+def _favorite_label(result: SearchResult, last_read: str = "") -> str:
+    parts = [result.name]
+    if last_read:
+        parts.append(last_read)
+    parts.extend((result.author or "作者未知", result.source_name or "书源未知"))
+    return "，".join(parts)
 
 
 def default_download_folder() -> Path:
@@ -381,10 +399,11 @@ class BookSearchDialog(wx.Dialog):
     def _add_search_results(self, operation_id: int, new_results: list[SearchResult]):
         if not self._is_current(operation_id):
             return
-        for result in new_results:
+        last_reads = _last_read_chapters(new_results)
+        for result, last_read in zip(new_results, last_reads):
             self.results.append(result)
             row = self.results_list.InsertItem(self.results_list.GetItemCount(), result.name)
-            self.results_list.SetItem(row, 1, result.last_chapter)
+            self.results_list.SetItem(row, 1, f"{last_read}；最新章节：{result.last_chapter}" if last_read else result.last_chapter)
             self.results_list.SetItem(row, 2, result.author)
             self.results_list.SetItem(row, 3, result.source_name)
             self.results_list.SetItem(row, 4, result.kind)
@@ -620,15 +639,20 @@ class BookSearchDialog(wx.Dialog):
             if focused == self.keyword:
                 event.Skip()
                 return
-            if self.cancel_button.IsEnabled():
-                self._on_cancel(event)
-            elif focused == self.results_list and self.results:
+            if self.results:
                 self.keyword.SetFocus()
                 self.status.SetLabel("已返回搜索条件；可修改后按回车重新搜索。")
             else:
-                self._on_close(event)
+                self.Close()
             return
         event.Skip()
+
+    def navigate_back(self):
+        if self.results:
+            self.keyword.SetFocus()
+            self.status.SetLabel("已返回搜索条件；可修改后按回车重新搜索。")
+        else:
+            self.Close()
 
     def _on_progress_key_down(self, event):
         if self._announce_progress_for_key(event, allow_up=True):
@@ -741,10 +765,9 @@ class FavoriteBooksDialog(wx.Dialog):
             log.exception("Could not load book favorites")
             wx.MessageBox(f"读取收藏失败：{exc}", "电子书收藏", wx.OK | wx.ICON_ERROR, self)
             self.favorites = []
-        self.books.Set([
-            f"{item.result.name}，{item.result.author or '作者未知'}，{item.result.source_name or '书源未知'}"
-            for item in self.favorites
-        ])
+        results = [item.result for item in self.favorites]
+        self.books.Set([_favorite_label(result, last_read)
+                        for result, last_read in zip(results, _last_read_chapters(results))])
         self.status.SetLabel(f"共收藏 {len(self.favorites)} 本书。" if self.favorites else "暂无收藏的电子书。")
         if self.favorites:
             self.books.SetSelection(min(selection, len(self.favorites) - 1))
@@ -893,6 +916,7 @@ class BookChapterDialog(wx.Dialog):
         self._voice_continuous = False
         self._voice_busy_seen = False
         self._voice_chapter_index = -1
+        self._last_read_index = -1
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
         self.chapter_list = wx.ListBox(panel)
@@ -934,11 +958,33 @@ class BookChapterDialog(wx.Dialog):
             return
         self._loading = False
         self.chapters = chapters
-        self.chapter_list.Set([chapter.name for chapter in chapters])
+        try:
+            position = reading_positions.get(self.result)
+        except Exception:
+            log.exception("Could not restore online book position")
+            position = None
+        last_index = next((index for index, chapter in enumerate(chapters)
+                           if position and chapter.url == position.chapter_url), -1)
+        if last_index < 0 and position:
+            last_index = next((index for index, chapter in enumerate(chapters)
+                               if chapter.name == position.chapter_name), -1)
+        self._last_read_index = last_index
+        self.chapter_list.Set([
+            f"(上次读到){chapter.name}" if index == last_index else chapter.name
+            for index, chapter in enumerate(chapters)
+        ])
         self.status.SetLabel(f"共 {len(chapters)} 章；上下键浏览，回车阅读，菜单键可朗读，退格返回搜索结果。")
-        self.chapter_list.SetSelection(0)
+        self.chapter_list.SetSelection(max(0, last_index))
         self.chapter_list.SetFocus()
         self._schedule_prefetch()
+
+    def _mark_last_read(self, index):
+        previous = self._last_read_index
+        if previous != index:
+            if 0 <= previous < len(self.chapters):
+                self.chapter_list.SetString(previous, self.chapters[previous].name)
+            self.chapter_list.SetString(index, f"(上次读到){self.chapters[index].name}")
+            self._last_read_index = index
 
     def _finish_error(self, request_id, error):
         if self._closed or request_id != self._request_id:
@@ -1067,6 +1113,12 @@ class BookChapterDialog(wx.Dialog):
             self._voice_engine.speak(utterance)
         except Exception as exc:
             self._voice_error(request_id, exc)
+            return
+        try:
+            reading_positions.save(self.result, self.chapters[self._voice_chapter_index])
+            self._mark_last_read(self._voice_chapter_index)
+        except Exception:
+            log.exception("Could not save spoken chapter position")
 
     def _on_voice_state(self, sender, state):
         if self._closed or sender is not self._voice_engine:
@@ -1109,15 +1161,26 @@ class BookChapterDialog(wx.Dialog):
         else:
             event.Skip()
 
+    def navigate_back(self):
+        from bookworm.background_window import forget, hide_to_tray, is_alive
+
+        focus = getattr(self, "_return_focus", None)
+        if not hide_to_tray(self):
+            self._really_close()
+            return
+        if is_alive(focus):
+            previous = wx.GetTopLevelParent(focus)
+            if is_alive(previous):
+                forget(previous)
+                previous.Show()
+                previous.Raise()
+                wx.CallAfter(focus.SetFocus)
+
     def _on_key(self, event):
         if not event.HasAnyModifiers():
             key = event.GetKeyCode()
             if key == wx.WXK_BACK:
-                if self._voice_engine is not None:
-                    self._stop_voice()
-                    self.status.SetLabel("朗读已停止；退格返回搜索结果。")
-                else:
-                    self._really_close()
+                self.navigate_back()
                 return
             if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
                 self._open_selected_chapter(event)
@@ -1170,6 +1233,8 @@ class BookChapterTextDialog(wx.Dialog):
         )
         self._closed = False
         self._cancel_event = threading.Event()
+        self.result = result
+        self.chapter = chapter
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
         self.text = wx.TextCtrl(panel, style=wx.TE_MULTILINE | wx.TE_READONLY)
@@ -1197,6 +1262,13 @@ class BookChapterTextDialog(wx.Dialog):
             return
         self.text.SetValue(content)
         self.text.SetInsertionPoint(0)
+        try:
+            reading_positions.save(self.result, self.chapter)
+            parent = self.GetParent()
+            if isinstance(parent, BookChapterDialog):
+                parent._mark_last_read(parent.chapters.index(self.chapter))
+        except Exception:
+            log.exception("Could not save online chapter position")
         self.status.SetLabel("退格返回章节目录。")
         self.text.SetFocus()
 
@@ -1212,6 +1284,9 @@ class BookChapterTextDialog(wx.Dialog):
             self._really_close()
         else:
             event.Skip()
+
+    def navigate_back(self):
+        self._really_close()
 
     def _on_close(self, event):
         from bookworm.background_window import forget, hide_to_tray

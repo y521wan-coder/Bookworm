@@ -23,7 +23,7 @@ from bookworm.book_sources.engine import (
     search_multiple_sources,
 )
 from bookworm.book_sources.gui import BookSearchDialog, BookChapterDialog, BookChapterTextDialog, ChapterContentCache, FavoriteBooksDialog, open_favorite_books
-from bookworm.book_sources.favorites import FavoriteBookStore
+from bookworm.book_sources.favorites import FavoriteBookStore, OnlineReadingPositionStore
 from bookworm.speechdriver.enumerations import SynthState
 from bookworm.book_sources.storage import (
     BookSourceStore,
@@ -192,6 +192,165 @@ def test_book_favorites_persist_source_rules_without_count_limit(tmp_path):
     assert len(store.list()) == 119
 
 
+def test_online_reading_position_survives_reopen_without_favorite(tmp_path):
+    path = tmp_path / "favorites.sqlite3"
+    source = {"bookSourceName": "原书源", "bookSourceUrl": "https://books.example"}
+    book = SearchResult(name="九星霸体诀", book_url="https://books.example/book",
+                        source_name="原书源", source=source)
+    other_book = SearchResult(name="另一部书", book_url="https://books.example/other",
+                              source_name="原书源", source=source)
+    chapter = Chapter("第七千四百零三章 流星火雨", "https://books.example/7403")
+    store = OnlineReadingPositionStore(path)
+    assert store.get(book) is None
+    store.save(book, chapter)
+    position = OnlineReadingPositionStore(path).get(book)
+    assert (position.chapter_url, position.chapter_name) == (chapter.url, chapter.name)
+    assert store.get(other_book) is None
+    assert FavoriteBookStore(path).list() == []
+
+
+def test_online_reading_batch_preserves_order_source_and_freshness(monkeypatch, tmp_path):
+    store = OnlineReadingPositionStore(tmp_path / "favorites.sqlite3")
+    books = [SearchResult(name=str(index), book_url="https://books.example/book",
+                          source={"bookSourceName": str(index)}) for index in range(120)]
+    missing = SearchResult(name="未读", book_url="https://books.example/unread")
+    empty = SearchResult(name="无地址", book_url="")
+    for index, book in enumerate(books):
+        store.save(book, Chapter(str(index), f"https://books.example/{index}"))
+    connect = Mock(wraps=store._connect)
+    monkeypatch.setattr(store, "_connect", connect)
+    results = [missing, *reversed(books), empty, books[0]]
+    positions = store.get_many(results)
+    assert connect.call_count == 1
+    assert positions[0] is None and positions[-2] is None
+    assert [item.chapter_name for item in positions[1:-2]] == list(map(str, reversed(range(120))))
+    assert positions[-1].chapter_name == "0"
+    store.save(books[0], Chapter("新章节", "https://books.example/new"))
+    assert store.get_many([books[0]])[0].chapter_name == "新章节"
+    connect.reset_mock()
+    assert store.get_many([]) == []
+    assert store.get_many([empty]) == [None]
+    connect.assert_not_called()
+
+
+def test_online_reading_batch_failure_keeps_book_labels(monkeypatch):
+    from bookworm.book_sources import gui
+    books = [SearchResult(name="测试书", book_url="https://books.example/book")]
+    store = Mock()
+    store.get_many.side_effect = OSError("unavailable")
+    monkeypatch.setattr(gui, "reading_positions", store)
+    labels = gui._last_read_chapters(books)
+    assert labels == [""]
+    assert gui._favorite_label(books[0], labels[0]).startswith("测试书，")
+    store.get_many.assert_called_once_with(books)
+
+
+def test_online_chapter_directory_resumes_saved_chapter(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from bookworm.book_sources import gui
+
+    store = OnlineReadingPositionStore(tmp_path / "favorites.sqlite3")
+    monkeypatch.setattr(gui, "reading_positions", store)
+    book = SearchResult(name="测试书", book_url="https://books.example/book",
+                        source={"bookSourceUrl": "https://books.example"})
+    chapters = [Chapter("第一章", "https://books.example/1"),
+                Chapter("第三章", "https://books.example/3")]
+    store.save(book, chapters[1])
+    listing = Mock()
+    browser = SimpleNamespace(_closed=False, _request_id=1, _loading=True,
+                              result=book, chapter_list=listing, status=Mock(),
+                              _schedule_prefetch=Mock(), _open_selected_chapter=Mock(),
+                              _last_read_index=-1)
+    BookChapterDialog._finish_chapters(browser, 1, chapters)
+    listing.Set.assert_called_once_with(["第一章", "(上次读到)第三章"])
+    listing.SetSelection.assert_called_once_with(1)
+    listing.SetFocus.assert_called_once_with()
+    browser._open_selected_chapter.assert_not_called()
+
+
+def test_deleted_local_book_reports_missing_source_without_unloading(tmp_path):
+    from types import SimpleNamespace
+    from bookworm.gui.book_viewer import BookViewerWindow
+
+    source = tmp_path / "missing.txt"
+    view = SimpleNamespace(notify_user=Mock(), unloadCurrentEbook=Mock())
+    BookViewerWindow.open_uri(view, DocumentUri(format="txt", path=str(source), openner_args={}))
+    assert view.notify_user.call_args.args[0] == "文件已删除"
+    assert str(source) in view.notify_user.call_args.args[1]
+    view.unloadCurrentEbook.assert_not_called()
+
+
+def test_local_book_and_chapter_folder_return_to_saved_list(monkeypatch):
+    from types import SimpleNamespace
+    from bookworm.gui import book_viewer
+    from bookworm.gui.book_viewer import BookViewerWindow
+
+    content = Mock()
+    toc = Mock()
+    section = object()
+    view = SimpleNamespace(contentTextCtrl=content, tocTreeCtrl=toc,
+                           reader=SimpleNamespace(active_section=section,
+                                                  document=SimpleNamespace(toc_tree=SimpleNamespace(children=[section]))),
+                           tocTreeSetSelection=Mock(),
+                           show_chapter_folder_list=Mock(), open_uri=Mock())
+    BookViewerWindow.default_book_loaded_callback(view)
+    view.tocTreeSetSelection.assert_called_once_with(section)
+    toc.SetFocus.assert_called_once_with()
+    content.SetFocus.assert_not_called()
+    view.reader.document.toc_tree.children = []
+    BookViewerWindow.default_book_loaded_callback(view)
+    content.SetFocus.assert_called_once_with()
+    view.reader.document.toc_tree.children = [section]
+    BookViewerWindow.open_chapter_folder(view, "C:\\book")
+    assert view.open_uri.call_args.kwargs["callback"] is view.show_chapter_folder_list
+
+    service = SimpleNamespace(is_reading=False)
+    monkeypatch.setattr(book_viewer.wx, "GetApp", lambda: SimpleNamespace(
+        service_handler=SimpleNamespace(get_service=lambda _name: service)))
+    view.is_chapter_folder_document = lambda: True
+    view.tocTreeSetSelection.reset_mock()
+    toc.SetFocus.reset_mock()
+    view.set_status = Mock()
+    BookViewerWindow.show_chapter_folder_list(view)
+    view.tocTreeSetSelection.assert_called_once_with(section)
+    toc.SetFocus.assert_called_once_with()
+
+
+def test_online_chapter_enter_starts_at_beginning(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from bookworm.book_sources import gui
+
+    store = OnlineReadingPositionStore(tmp_path / "favorites.sqlite3")
+    monkeypatch.setattr(gui, "reading_positions", store)
+    book = SearchResult(name="测试书", book_url="https://books.example/book",
+                        source={"bookSourceUrl": "https://books.example"})
+    chapter = Chapter("第三章", "https://books.example/3")
+    text = Mock()
+    reader = SimpleNamespace(_closed=False, text=text, result=book, chapter=chapter,
+                             GetParent=lambda: None, status=Mock())
+    BookChapterTextDialog._finish_content(reader, "正文内容")
+    text.SetInsertionPoint.assert_called_once_with(0)
+    assert store.get(book).chapter_name == "第三章"
+
+
+def test_local_chapter_enter_resets_old_within_chapter_offset():
+    from types import SimpleNamespace
+    from bookworm.gui.book_viewer import BookViewerWindow
+
+    section = object()
+    reader = Mock()
+    reader.document.is_single_page_document.return_value = False
+    toc = Mock()
+    toc.GetItemData.return_value = section
+    view = SimpleNamespace(reader=reader, tocTreeCtrl=toc, contentTextCtrl=Mock(),
+                           is_chapter_folder_document=lambda: False,
+                           set_insertion_point=Mock())
+    BookViewerWindow.onTOCItemClick(view, Mock())
+    assert reader.active_section is section
+    reader.go_to_first_of_section.assert_called_once_with()
+    view.set_insertion_point.assert_called_once_with(0)
+
+
 def test_favorite_list_opens_existing_chapter_reader(monkeypatch, tmp_path):
     store = FavoriteBookStore(tmp_path / "favorites.sqlite3")
     result = SearchResult(name="收藏书", book_url="https://books.example/book",
@@ -340,9 +499,9 @@ def test_chapter_navigation_returns_to_same_selection(monkeypatch):
     back = Mock()
     back.HasAnyModifiers.return_value = False
     back.GetKeyCode.return_value = wx.WXK_BACK
-    browser._really_close = Mock()
+    browser.navigate_back = Mock()
     BookChapterDialog._on_key(browser, back)
-    browser._really_close.assert_called_once()
+    browser.navigate_back.assert_called_once()
     reader = type("Reader", (), {"_really_close": Mock()})()
     BookChapterTextDialog._on_key(reader, back)
     reader._really_close.assert_called_once()

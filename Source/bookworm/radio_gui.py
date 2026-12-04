@@ -205,7 +205,7 @@ class RadioDialog(wx.Dialog):
                 self._play(event)
                 return
             if event.GetKeyCode() == wx.WXK_BACK:
-                self._really_close()
+                self.Close()
                 return
         event.Skip()
 

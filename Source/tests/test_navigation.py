@@ -141,6 +141,9 @@ def test_home_ebook_folder_opens_three_actions_and_back_returns(monkeypatch):
     viewer._show_home_items = lambda: BookViewerWindow._show_home_items(viewer)
     viewer._open_home_action = BookViewerWindow._open_home_action.__get__(viewer)
     viewer._open_ebook_item = BookViewerWindow._open_ebook_item.__get__(viewer)
+    viewer.homeList.IsShown = lambda: True
+    viewer.hide_to_tray = Mock()
+    viewer.navigate_back = lambda: BookViewerWindow.navigate_back(viewer)
 
     BookViewerWindow.on_home_action(viewer, None)
     assert viewer._home_section == "ebooks"
@@ -196,15 +199,43 @@ def test_background_hotkey_dispatches_without_using_current_selection(monkeypatc
     viewer.homeList.GetSelection.assert_not_called()
 
 
-def test_hotkey_refocuses_modal_dialog_before_another_launch_or_exit(monkeypatch):
+@pytest.mark.parametrize("action", ["settings", "exit"])
+def test_home_hotkey_closes_modal_then_runs_requested_action(monkeypatch, action):
     modal = Mock(spec=book_viewer.wx.Dialog)
-    modal.IsModal.return_value = modal.IsEnabled.return_value = True
+    modal.IsModal.return_value = modal.IsEnabled.return_value = modal.IsShown.return_value = True
     monkeypatch.setattr(book_viewer.wx, "GetTopLevelWindows", lambda: [modal])
+    scheduled = []
+    monkeypatch.setattr(book_viewer.wx, "CallLater", lambda delay, fn, *args: scheduled.append((fn, args)))
     viewer = Mock(_really_exiting=False)
-    for action in ("settings", "exit"):
-        BookViewerWindow._on_home_hotkey(viewer, action)
-    assert modal.Raise.call_count == 2
+    viewer.IsEnabled.return_value = False
+    viewer._on_home_hotkey.side_effect = lambda selected: BookViewerWindow._on_home_hotkey(viewer, selected)
+
+    BookViewerWindow._on_home_hotkey(viewer, action)
+
+    modal.EndModal.assert_called_once_with(book_viewer.wx.ID_CANCEL)
     viewer._open_home_action.assert_not_called()
+    modal.IsModal.return_value = False
+    viewer.IsEnabled.return_value = True
+    scheduled.pop()[0](viewer)
+    viewer._open_home_action.assert_called_once_with(action)
+
+
+def test_disabled_owner_keeps_latest_global_hotkey_until_dialog_closes(monkeypatch):
+    monkeypatch.setattr(book_viewer.wx, "GetTopLevelWindows", lambda: [])
+    scheduled = []
+    monkeypatch.setattr(book_viewer.wx, "CallLater", lambda delay, fn, *args: scheduled.append((fn, args)))
+    viewer = Mock(_really_exiting=False)
+    viewer.IsEnabled.return_value = False
+    viewer._on_home_hotkey.side_effect = lambda action: BookViewerWindow._on_home_hotkey(viewer, action)
+
+    BookViewerWindow._on_home_hotkey(viewer, "settings")
+    BookViewerWindow._on_home_hotkey(viewer, "exit")
+    assert len(scheduled) == 1
+    viewer._open_home_action.assert_not_called()
+
+    viewer.IsEnabled.return_value = True
+    scheduled.pop()[0](viewer)
+    viewer._open_home_action.assert_called_once_with("exit")
 
 
 @pytest.mark.parametrize("confirmed", [True, False])
@@ -222,6 +253,42 @@ def test_ebook_hotkey_from_reader_preserves_book_until_choice(monkeypatch, confi
     else:
         viewer._open_ebook_item.assert_not_called()
     viewer.unloadCurrentEbook.assert_not_called()
+
+
+@pytest.mark.parametrize("index", range(len(EBOOK_ITEMS)))
+def test_ebook_feature_hotkey_opens_exact_entry_from_reader_or_tray(monkeypatch, index):
+    monkeypatch.setattr(book_viewer.wx, "GetTopLevelWindows", lambda: [])
+    viewer = Mock(_really_exiting=False)
+    viewer.IsEnabled.return_value = True
+    viewer.IsIconized.return_value = True
+    viewer.homeList.IsShown.return_value = False
+
+    BookViewerWindow._on_ebook_feature_hotkey(viewer, index)
+
+    viewer.Iconize.assert_called_once_with(False)
+    viewer.restore_from_tray.assert_called_once_with()
+    viewer._open_ebook_item.assert_called_once_with(index)
+    viewer.unloadCurrentEbook.assert_not_called()
+
+
+def test_ebook_feature_hotkey_closes_modal_then_opens_entry(monkeypatch):
+    modal = Mock(spec=book_viewer.wx.Dialog)
+    modal.IsModal.return_value = modal.IsEnabled.return_value = modal.IsShown.return_value = True
+    monkeypatch.setattr(book_viewer.wx, "GetTopLevelWindows", lambda: [modal])
+    scheduled = []
+    monkeypatch.setattr(book_viewer.wx, "CallLater", lambda delay, fn, *args: scheduled.append((fn, args)))
+    viewer = Mock(_really_exiting=False)
+    viewer.IsEnabled.return_value = False
+    viewer._on_ebook_feature_hotkey.side_effect = lambda index: BookViewerWindow._on_ebook_feature_hotkey(viewer, index)
+
+    BookViewerWindow._on_ebook_feature_hotkey(viewer, 0)
+
+    modal.EndModal.assert_called_once_with(book_viewer.wx.ID_CANCEL)
+    viewer._open_ebook_item.assert_not_called()
+    modal.IsModal.return_value = False
+    viewer.IsEnabled.return_value = True
+    scheduled.pop()[0](viewer)
+    viewer._open_ebook_item.assert_called_once_with(0)
 
 
 @pytest.mark.parametrize(
@@ -254,7 +321,7 @@ def test_modified_space_does_not_navigate_to_next_page(
     assert provider.callback_func.call_count == expected_page_turns
 
 
-def test_backspace_returns_from_chapter_content_to_chapter_list():
+def test_backspace_does_not_turn_reader_pages_in_content_navigation():
     provider = object.__new__(NavigationProvider)
     provider.reader = SimpleNamespace(ready=True, go_to_prev=Mock())
     provider.view = SimpleNamespace(show_chapter_folder_list=Mock(return_value=True))
@@ -262,7 +329,7 @@ def test_backspace_returns_from_chapter_content_to_chapter_list():
 
     provider.onTextCtrlNavigate(event)
 
-    provider.view.show_chapter_folder_list.assert_called_once_with()
+    provider.view.show_chapter_folder_list.assert_not_called()
     provider.reader.go_to_prev.assert_not_called()
 
 
@@ -275,14 +342,14 @@ def test_backspace_at_first_document_page_returns_to_empty_main_view():
         contentTextCtrl=SimpleNamespace(SetFocus=Mock()),
     )
     provider.onTextCtrlNavigate(SimpleNamespace(KeyCode=book_viewer.wx.WXK_BACK))
-    provider.view.unloadCurrentEbook.assert_called_once()
-    provider.view.contentTextCtrl.SetFocus.assert_called_once()
+    provider.view.unloadCurrentEbook.assert_not_called()
+    provider.view.contentTextCtrl.SetFocus.assert_not_called()
 
 
 def test_backspace_from_chapter_folder_toc_returns_to_main(monkeypatch):
     viewer = SimpleNamespace(
         tocTreeCtrl=object(),
-        is_chapter_folder_document=Mock(return_value=True),
+        navigate_back=Mock(),
         unloadCurrentEbook=Mock(),
     )
     monkeypatch.setattr(book_viewer.wx.Window, "FindFocus", lambda: viewer.tocTreeCtrl)
@@ -290,7 +357,8 @@ def test_backspace_from_chapter_folder_toc_returns_to_main(monkeypatch):
     event.GetKeyCode.return_value = book_viewer.wx.WXK_BACK
     event.HasAnyModifiers.return_value = False
     BookViewerWindow.on_key_press_local(viewer, event)
-    viewer.unloadCurrentEbook.assert_called_once()
+    viewer.navigate_back.assert_called_once_with()
+    viewer.unloadCurrentEbook.assert_not_called()
 
 
 def test_chapter_content_forward_key_stays_in_chapter():

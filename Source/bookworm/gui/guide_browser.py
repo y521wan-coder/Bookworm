@@ -106,6 +106,8 @@ class GuideBrowserWindow(wx.Frame):
         elif key in (wx.WXK_BACK, wx.WXK_ESCAPE):
             if self._reading:
                 self._show_topics()
+            elif key == wx.WXK_BACK:
+                self.Close()
             else:
                 self._really_close()
         else:
@@ -113,6 +115,12 @@ class GuideBrowserWindow(wx.Frame):
 
     def focus_background_controls(self):
         (self.content if self._reading else self.topics).SetFocus()
+
+    def navigate_back(self):
+        if self._reading:
+            self._show_topics()
+        else:
+            self.Close()
 
     def _on_close(self, event):
         if event.CanVeto() and hide_to_tray(self, event):

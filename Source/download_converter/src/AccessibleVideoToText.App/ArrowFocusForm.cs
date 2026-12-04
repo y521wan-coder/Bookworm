@@ -3,6 +3,21 @@ namespace AccessibleVideoToText.App;
 /// <summary>Reserve Tab for moving between controls; arrows stay within lists and selectors.</summary>
 public class ArrowFocusForm : Form
 {
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Back && !IsEditableInput(FocusedChild()))
+        {
+            Close();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected static bool IsEditableInput(Control? focused) =>
+        focused is TextBoxBase { ReadOnly: false } or
+        ComboBox { DropDownStyle: ComboBoxStyle.DropDown } or
+        UpDownBase;
+
     protected override bool ProcessDialogKey(Keys keyData)
     {
         if (KeepsFocusOnAction(keyData, FocusedChild()))
@@ -21,7 +36,7 @@ public class ArrowFocusForm : Form
             && focused is ButtonBase and not RadioButton;
     }
 
-    private Control? FocusedChild()
+    protected Control? FocusedChild()
     {
         Control parent = this;
         while (true)

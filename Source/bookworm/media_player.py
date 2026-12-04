@@ -205,7 +205,7 @@ class MediaPlayerDialog(wx.Dialog):
             if isinstance(focused, wx.TextCtrl) and focused.IsEditable():
                 event.Skip()
                 return
-            self._stop_and_close()
+            self.Close()
         elif key == wx.WXK_UP:
             self._change_volume(5)
         elif key == wx.WXK_DOWN:

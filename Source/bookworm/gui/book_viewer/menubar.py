@@ -1005,10 +1005,17 @@ class MenubarProvider:
 
     def onClose(self, evt):
         if not self._really_exiting and isinstance(evt, wx.CloseEvent) and evt.CanVeto():
-            self.hide_to_tray()
+            if not self.homeList.IsShown() or self._home_section != "home":
+                self.return_to_home()
+            else:
+                self.hide_to_tray()
             evt.Veto()
             return
         try:
+            back_filter = getattr(self, "_back_navigation_filter", None)
+            if back_filter is not None:
+                wx.EvtHandler.RemoveFilter(back_filter)
+                self._back_navigation_filter = None
             for attr in ("_feature_hotkeys", "_home_hotkeys", "_recorder_hotkeys"):
                 hotkeys = getattr(self, attr, None)
                 if hotkeys is not None:
@@ -1055,13 +1062,22 @@ class MenubarProvider:
         return self._background_windows
 
     def background_window(self, window):
-        if window not in self.background_windows():
-            self._background_windows.append(window)
         if self._tray_icon is None:
             self._tray_icon = BookwormTrayIcon(self)
         if not self._tray_icon.IsIconInstalled():
             return False
-        return self.hide_to_tray()
+        if window not in self.background_windows():
+            self._background_windows.append(window)
+        window.Hide()
+        self.return_to_home()
+        return True
+
+    def return_to_home(self):
+        if not self.homeList.IsShown() or self._home_section != "home":
+            self.show_home()
+        self.show_main_window()
+        self.Raise()
+        self.homeList.SetFocus()
 
     def restore_background_window(self, window):
         if not is_alive(window):

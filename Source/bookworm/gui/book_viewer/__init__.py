@@ -2,6 +2,7 @@ import math
 import time
 import webbrowser
 from functools import partial
+from pathlib import Path
 
 import wx
 import wx.adv
@@ -63,6 +64,39 @@ HOME_ACTION_LABELS = {
 HOME_ACTIONS = tuple(HOME_ACTION_LABELS)
 HOME_ITEMS = tuple(HOME_ACTION_LABELS.values())
 EBOOK_ITEMS = ("打开本地电子书", "打开分张电子书文件夹", "搜索并下载电子书...")
+EBOOK_FEATURE_ACTIONS = ("open_local_ebook", "open_chapter_folder", "search_download_ebooks")
+FEATURE_ACTION_LABELS = {
+    "wechat_repeat_latest": "微信消息最新一条重新朗读一下",
+    **dict(zip(EBOOK_FEATURE_ACTIONS, EBOOK_ITEMS)),
+}
+
+
+def _defer_global_hotkey_for_dialog(view, callback):
+    """Cancel the active modal layer, then run the latest requested hotkey."""
+    modal = next((window for window in reversed(wx.GetTopLevelWindows())
+                  if isinstance(window, wx.Dialog) and window.IsModal()
+                  and window.IsShown() and window.IsEnabled()), None)
+    if modal is not None:
+        modal.EndModal(wx.ID_CANCEL)
+    if modal is None and view.IsEnabled():
+        return False
+    view._pending_global_hotkey_action = callback
+    if not view.__dict__.get("_global_hotkey_retry_scheduled", False):
+        view._global_hotkey_retry_scheduled = True
+        wx.CallLater(100, _retry_global_hotkey, view)
+    return True
+
+
+def _retry_global_hotkey(view):
+    view._global_hotkey_retry_scheduled = False
+    if view._really_exiting:
+        view._pending_global_hotkey_action = None
+        return
+    callback = view.__dict__.get("_pending_global_hotkey_action")
+    if callback is None or _defer_global_hotkey_for_dialog(view, callback):
+        return
+    view._pending_global_hotkey_action = None
+    callback()
 
 
 def _home_reserved_shortcuts():
@@ -153,10 +187,8 @@ class ResourceLoader:
             log.exception("Failed to open file. File does not exist", exc_info=True)
             wx.CallAfter(
                 self.view.notify_user,
-                # Translators: the title of an error message
-                _("Document not found"),
-                # Translators: the content of an error message
-                _("Could not open Document.\nThe document does not exist."),
+                "文件已删除",
+                "文件已删除或已移动，无法打开。请检查原文件路径。",
                 icon=wx.ICON_ERROR,
             )
         except DocumentRestrictedError as e:
@@ -336,7 +368,20 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self.set_status(self._no_open_book_status)
         StateProvider.__init__(self)
         MenubarProvider.__init__(self)
+        from bookworm.back_navigation import BackNavigationFilter
+
+        self._back_navigation_filter = BackNavigationFilter(self)
+        wx.EvtHandler.AddFilter(self._back_navigation_filter)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._remove_back_navigation_filter)
         self._setup_global_hotkeys()
+
+    def _remove_back_navigation_filter(self, event):
+        if event.GetEventObject() is self:
+            back_filter = getattr(self, "_back_navigation_filter", None)
+            if back_filter is not None:
+                wx.EvtHandler.RemoveFilter(back_filter)
+                self._back_navigation_filter = None
+        event.Skip()
 
     def _setup_global_hotkeys(self):
         from bookworm.recorder_hotkeys import RecorderHotkeys
@@ -349,8 +394,14 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         )
         self._feature_hotkeys = GlobalHotkeys(
             self, config_section="feature_hotkeys",
-            actions={"wechat_repeat_latest": "微信消息最新一条重新朗读一下"},
-            handlers={"wechat_repeat_latest": wechat_reader.repeat_latest_message},
+            actions=FEATURE_ACTION_LABELS,
+            handlers={
+                "wechat_repeat_latest": wechat_reader.repeat_latest_message,
+                **{
+                    action: partial(self._on_ebook_feature_hotkey, index)
+                    for index, action in enumerate(EBOOK_FEATURE_ACTIONS)
+                },
+            },
             title="功能细节", reserved_provider=_home_reserved_shortcuts,
         )
 
@@ -428,14 +479,9 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         if action in ("wechat", "downloads", "lanzou"):
             self._open_home_action(action)
             return
-        # A modal owner must not be destroyed or used to open a duplicate dialog.
-        for window in wx.GetTopLevelWindows():
-            if isinstance(window, wx.Dialog) and window.IsModal() and window.IsEnabled():
-                if window.IsIconized():
-                    window.Iconize(False)
-                window.Raise()
-                return
-        if not self.IsEnabled():
+        if _defer_global_hotkey_for_dialog(
+            self, lambda: self._on_home_hotkey(action)
+        ):
             return
         if action != "exit":
             if self.IsIconized():
@@ -450,6 +496,19 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             self._open_ebook_item(index)
             return
         self._open_home_action(action)
+
+    def _on_ebook_feature_hotkey(self, index):
+        if self._really_exiting:
+            return
+        self._home_alt_pressed = False
+        if _defer_global_hotkey_for_dialog(
+            self, lambda: self._on_ebook_feature_hotkey(index)
+        ):
+            return
+        if self.IsIconized():
+            self.Iconize(False)
+        self.restore_from_tray()
+        self._open_ebook_item(index)
 
     def _open_recorder(self, _event):
         try:
@@ -471,7 +530,9 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
     def _on_home_key_down(self, event):
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
             self.on_home_action(event)
-        elif event.GetKeyCode() in (wx.WXK_BACK, wx.WXK_ESCAPE) and not event.HasAnyModifiers() and self._home_section == "ebooks":
+        elif event.GetKeyCode() == wx.WXK_BACK and not event.HasAnyModifiers():
+            self.navigate_back()
+        elif event.GetKeyCode() == wx.WXK_ESCAPE and not event.HasAnyModifiers() and self._home_section == "ebooks":
             self._show_home_items()
         else:
             event.Skip()
@@ -483,7 +544,9 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self._home_alt_pressed = False
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
             self.on_home_action(event)
-        elif event.GetKeyCode() in (wx.WXK_BACK, wx.WXK_ESCAPE) and not event.HasAnyModifiers() and self._home_section == "ebooks":
+        elif event.GetKeyCode() == wx.WXK_BACK and not event.HasAnyModifiers():
+            self.navigate_back()
+        elif event.GetKeyCode() == wx.WXK_ESCAPE and not event.HasAnyModifiers() and self._home_section == "ebooks":
             self._show_home_items()
         else:
             event.Skip()
@@ -546,12 +609,13 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         """Handles local (in-focus) key presses via EVT_CHAR_HOOK."""
         keycode = event.GetKeyCode()
         if keycode == wx.WXK_BACK and not event.HasAnyModifiers():
-            if wx.Window.FindFocus() == self.tocTreeCtrl:
-                if self.is_chapter_folder_document():
-                    self.unloadCurrentEbook()
-                elif self.reader.ready:
-                    self.contentTextCtrl.SetFocus()
+            from bookworm.back_navigation import is_editable_input
+
+            if is_editable_input(wx.Window.FindFocus()):
+                event.Skip()
                 return
+            self.navigate_back()
+            return
         if (
             keycode in (wx.WXK_TAB, wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)
             and wx.Window.FindFocus() == self.readingProgressSlider
@@ -740,8 +804,14 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             func(self.reader)
 
     def default_book_loaded_callback(self):
-        if self.contentTextCtrl.HasFocus():
+        # The saved document position identifies the last section; reading
+        # begins at that section's start only after the user presses Enter.
+        if self.reader.document.toc_tree.children:
+            self.tocTreeSetSelection(self.reader.active_section)
             self.tocTreeCtrl.SetFocus()
+        else:
+            # A plain TXT (and some PDFs) has no chapters to select.
+            self.contentTextCtrl.SetFocus()
 
     def load_document(self, document, original_uri=None) -> bool:
         with reader_book_loaded.connected_to(self.book_loaded_handler, sender=self.reader):
@@ -753,6 +823,11 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
         self.invoke_load_handlers()
 
     def open_uri(self, uri, callback=None):
+        # Keep the current book open when a recent file or chapter folder has gone.
+        source_path = Path(uri.path)
+        if source_path.is_absolute() and not source_path.exists():
+            self.notify_user("文件已删除", f"文件已删除或已移动：{source_path}", icon=wx.ICON_ERROR)
+            return
         if uri.format != "chapter-folder":
             self._chapter_folder_continuous_reading = False
         self.unloadCurrentEbook()
@@ -1036,6 +1111,8 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             self._chapter_folder_continuous_reading = False
         self.reader.active_section = section
         self.reader.go_to_first_of_section()
+        if not self.reader.document.is_single_page_document():
+            self.set_insertion_point(0)
         self.contentTextCtrl.SetFocus()
 
     def set_state_on_page_change(self, page):
@@ -1152,6 +1229,25 @@ class BookViewerWindow(wx.Frame, MenubarProvider, StateProvider):
             )
             return
         event.Skip()
+
+    def navigate_back(self):
+        if self.homeList.IsShown():
+            if self._home_section == "ebooks":
+                self._show_home_items()
+            else:
+                self.hide_to_tray()
+            return
+
+        focused = wx.Window.FindFocus()
+        if focused is self.readingProgressSlider:
+            self.contentTextCtrl.SetFocus()
+        elif focused is self.contentTextCtrl and self.tocTreeCtrl.GetCount() > 1:
+            if self.is_chapter_folder_document():
+                self.show_chapter_folder_list()
+            else:
+                self.tocTreeCtrl.SetFocus()
+        else:
+            self.return_to_home()
 
     def _schedule_slider_navigation(
         self, target_nav_percentage, delay=150, start_reading=False

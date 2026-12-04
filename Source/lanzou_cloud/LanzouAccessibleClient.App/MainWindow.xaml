@@ -102,7 +102,7 @@
                       SelectionChanged="FilesGrid_SelectionChanged"
                       ContextMenuOpening="FilesGrid_ContextMenuOpening"
                       AutomationProperties.Name="蓝奏云文件列表"
-                      AutomationProperties.HelpText="像资源管理器一样使用。上下方向键浏览，回车进入文件夹，菜单键或 Shift+F10 打开右键菜单，Backspace 或 Alt+Left 返回上级目录，Ctrl+C 复制、Ctrl+X 剪切、Ctrl+V 粘贴到当前文件夹。">
+                      AutomationProperties.HelpText="像资源管理器一样使用。上下方向键浏览，回车进入文件夹，菜单键或 Shift+F10 打开右键菜单，Backspace 返回上级目录，根目录再按 Backspace 收起窗口；Alt+Left 返回上级目录，Ctrl+C 复制、Ctrl+X 剪切、Ctrl+V 粘贴到当前文件夹。">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
                         <Setter Property="AutomationProperties.Name" Value="{Binding ScreenReaderSummary}" />

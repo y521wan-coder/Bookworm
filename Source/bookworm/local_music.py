@@ -189,7 +189,7 @@ class LocalMusicDialog(wx.Dialog):
             if isinstance(focused, wx.TextCtrl) and focused.IsEditable():
                 event.Skip()
                 return
-            self._really_close()
+            self.Close()
             return
         event.Skip()
 
