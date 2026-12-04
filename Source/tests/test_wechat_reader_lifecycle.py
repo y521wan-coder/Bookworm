@@ -51,10 +51,17 @@ def test_feature_close_hides_only_itself_and_returns_to_home():
     owner.return_to_home.assert_called_once_with()
 
 
-def test_home_exit_uses_explicit_exit():
+def test_home_exit_uses_explicit_exit(monkeypatch):
+    played = Mock()
+    monkeypatch.setattr("bookworm.gui.book_viewer.menubar.feedback_sounds.play_cue", played)
     window = SimpleNamespace(_really_exiting=False, Close=Mock())
     BookViewerWindow.request_exit(window)
     assert window._really_exiting is True
+    played.assert_called_once_with("application_exit", wait=True)
+    window.Close.assert_called_once_with()
+
+    BookViewerWindow.request_exit(window)
+    played.assert_called_once_with("application_exit", wait=True)
     window.Close.assert_called_once_with()
 
 

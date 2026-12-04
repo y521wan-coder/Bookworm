@@ -20,8 +20,11 @@ config_spec = StringIO(
     book_download_folder = string(default="")
     set_file_assoc = integer(default=0)
 [zdsr_forum]
-    post_view_mode = option("classic", "list", default="classic")
+    post_view_mode = option("classic", "list", "full", default="classic")
     show_floor_labels = boolean(default=True)
+    read_posts_without_quotes = boolean(default=False)
+    list_author_and_content_only = boolean(default=False)
+    show_all_thread_posts = boolean(default=False)
     escape_closes = boolean(default=True)
     recent_pages_json = string(default="[]")
     favorites_json = string(default="[]")

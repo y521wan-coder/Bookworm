@@ -19,17 +19,19 @@ class SoundEffectsDialog(wx.Dialog):
         self.listbox.SetSelection(0)
         layout.Add(self.listbox, 1, wx.EXPAND | wx.ALL, 10)
         row = wx.BoxSizer(wx.HORIZONTAL)
-        preview = wx.Button(self, label="试听")
+        self.enabled = wx.CheckBox(self, label="启用所选音效")
+        self.preview = wx.Button(self, label="试听")
         replace = wx.Button(self, label="导入替换...")
         self.restore = wx.Button(self, label="恢复默认")
         close = wx.Button(self, wx.ID_CANCEL, "关闭")
-        for button in (preview, replace, self.restore, close):
+        for button in (self.enabled, self.preview, replace, self.restore, close):
             row.Add(button, 0, wx.RIGHT, 6)
         layout.Add(row, 0, wx.ALL, 10)
         self.SetSizer(layout)
         self.SetMinSize(self.GetBestSize())
         self.CentreOnParent()
-        preview.Bind(wx.EVT_BUTTON, self._preview)
+        self.preview.Bind(wx.EVT_BUTTON, self._preview)
+        self.enabled.Bind(wx.EVT_CHECKBOX, self._toggle)
         replace.Bind(wx.EVT_BUTTON, self._import)
         self.restore.Bind(wx.EVT_BUTTON, self._restore)
         self.listbox.Bind(wx.EVT_LISTBOX, self._selection_changed)
@@ -39,17 +41,37 @@ class SoundEffectsDialog(wx.Dialog):
         self.listbox.SetFocus()
 
     def _label(self, name):
-        source = "自定义" if feedback_sounds.custom_path(name).is_file() else "默认"
-        return f"{feedback_sounds.CUE_LABELS[name]}，{source}"
+        if feedback_sounds.custom_path(name).is_file():
+            source = "自定义"
+        elif feedback_sounds.default_path(name) is None:
+            source = "未设置"
+        else:
+            source = "默认"
+        state = "已开启" if feedback_sounds.is_enabled(name) else "已关闭"
+        return f"{feedback_sounds.CUE_LABELS[name]}，{source}，{state}"
 
     def _selected(self):
         return self.names[self.listbox.GetSelection()]
 
     def _selection_changed(self, _event=None):
+        self.enabled.SetValue(feedback_sounds.is_enabled(self._selected()))
         self.restore.Enable(feedback_sounds.custom_path(self._selected()).is_file())
+        self.preview.Enable(feedback_sounds.cue_path(self._selected()) is not None)
 
     def _preview(self, _event):
-        feedback_sounds.play_cue(self._selected())
+        feedback_sounds.play_cue(self._selected(), force=True)
+
+    def _toggle(self, _event):
+        index = self.listbox.GetSelection()
+        name = self._selected()
+        try:
+            feedback_sounds.set_enabled(name, self.enabled.GetValue())
+        except (OSError, ValueError) as error:
+            self.enabled.SetValue(feedback_sounds.is_enabled(name))
+            wx.MessageBox(str(error), "音效设置失败", wx.OK | wx.ICON_ERROR, self)
+            return
+        self.listbox.SetString(index, self._label(name))
+        self.listbox.SetSelection(index)
 
     def _import(self, _event):
         name = self._selected()

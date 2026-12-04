@@ -76,15 +76,20 @@ def test_empty_book_search_editor_backspace_stays_in_editor(monkeypatch):
     close.assert_not_called()
 
 
-def test_music_root_back_closes_but_child_back_restores_root():
+def test_music_back_restores_online_root_then_hub_then_toolbox():
     dialog = SimpleNamespace(
+        _section="online",
         _history=[([], [], None, "", -1)],
         entries=[object()], songs=[object()], _parent_entry=object(), _view_label="分类",
-        results=Mock(), status=Mock(), source_choice=Mock(), Close=Mock(),
+        results=Mock(), status=Mock(), keyword=Mock(), _show_hub=Mock(), Close=Mock(),
     )
     AudioMusicDialog._back(dialog)
     assert dialog.entries == dialog.songs == []
     dialog.Close.assert_not_called()
+    AudioMusicDialog._back(dialog)
+    dialog._show_hub.assert_called_once_with()
+    dialog.Close.assert_not_called()
+    dialog._section = "hub"
     AudioMusicDialog._back(dialog)
     dialog.Close.assert_called_once()
 

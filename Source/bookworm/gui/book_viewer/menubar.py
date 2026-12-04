@@ -15,7 +15,7 @@ import wx
 import wx.adv
 from slugify import slugify
 
-from bookworm import app, config, paths, qread, speech
+from bookworm import app, config, feedback_sounds, paths, qread, speech
 from bookworm.background_window import is_alive
 from bookworm.commandline_handler import run_subcommand_in_a_new_process
 from bookworm.concurrency import call_threaded, process_worker
@@ -1114,7 +1114,10 @@ class MenubarProvider:
             self._tray_icon = None
 
     def request_exit(self):
+        if self._really_exiting:
+            return
         self._really_exiting = True
+        feedback_sounds.play_cue("application_exit", wait=True)
         self.Close()
 
     def get_content_text_ctrl_context_menu(self):

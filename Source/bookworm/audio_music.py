@@ -89,11 +89,14 @@ def browse_entry(entry: BrowseEntry, offset: int = 0) -> tuple[str, list[BrowseE
         ]
     if entry.kind == "artist_list":
         data = _catalog_get("artist/list", {"limit": 30, "offset": offset})
-        return "artists", [
+        artists = [
             BrowseEntry(str(item.get("name") or "未命名歌手"), "artist", str(item["id"]),
                         f"{item.get('musicSize', 0)} 首")
             for item in data.get("artists") or [] if isinstance(item, dict) and item.get("id")
         ]
+        if artists and data.get("more"):
+            artists.append(BrowseEntry("加载更多歌手...", "more_artists", ""))
+        return "artists", artists
     if entry.kind == "artist":
         data = _catalog_get("artist/" + entry.entry_id)
         return "songs", [_song_from_item(item) for item in data.get("hotSongs") or [] if isinstance(item, dict) and item.get("id")]
@@ -268,36 +271,45 @@ class AudioMusicDialog(wx.Dialog):
         self._busy = False
         self._download_active = False
         self._download_percent = None
+        self._section = "hub"
         panel = wx.Panel(self)
+        self.main_panel = panel
         layout = wx.BoxSizer(wx.VERTICAL)
+        self.hub_list = wx.ListBox(panel, choices=["在线音乐", "本地音乐", "收音机"])
+        self.hub_list.SetName("有声音乐功能列表")
+        self.hub_list.SetSelection(0)
+        layout.Add(self.hub_list, 1, wx.EXPAND | wx.ALL, 10)
+        self.online_panel = wx.Panel(panel)
+        online_layout = wx.BoxSizer(wx.VERTICAL)
         search_row = wx.BoxSizer(wx.HORIZONTAL)
-        search_row.Add(wx.StaticText(panel, label="歌曲或有声作品："), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.keyword = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
+        search_row.Add(wx.StaticText(self.online_panel, label="歌曲或有声作品："), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.keyword = wx.TextCtrl(self.online_panel, style=wx.TE_PROCESS_ENTER)
         self.keyword.SetName("歌曲或有声作品")
         search_row.Add(self.keyword, 1)
-        layout.Add(search_row, 0, wx.EXPAND | wx.ALL, 10)
+        online_layout.Add(search_row, 0, wx.EXPAND | wx.ALL, 10)
         source_row = wx.BoxSizer(wx.HORIZONTAL)
-        source_row.Add(wx.StaticText(panel, label="音源："), 0, wx.ALIGN_CENTER_VERTICAL)
-        self.source_choice = wx.Choice(panel)
+        source_row.Add(wx.StaticText(self.online_panel, label="音源："), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.source_choice = wx.Choice(self.online_panel)
         self.source_choice.SetName("音源")
         source_row.Add(self.source_choice, 1)
-        layout.Add(source_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        online_layout.Add(source_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         browse_row = wx.BoxSizer(wx.HORIZONTAL)
-        local_music = wx.Button(panel, label="本地音乐")
-        radio = wx.Button(panel, label="收音机")
-        categories = wx.Button(panel, label="按分类浏览")
-        artists = wx.Button(panel, label="按歌手浏览")
-        for button in (local_music, radio, categories, artists):
+        categories = wx.Button(self.online_panel, label="按分类浏览")
+        artists = wx.Button(self.online_panel, label="按歌手浏览")
+        for button in (categories, artists):
             browse_row.Add(button, 0, wx.RIGHT, 8)
-        layout.Add(browse_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        self.results = wx.ListCtrl(panel, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        online_layout.Add(browse_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        self.results = wx.ListCtrl(self.online_panel, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
         self.results.Disable()
         self.results.SetName("歌曲列表")
         self.results.InsertColumn(0, "名称", width=340)
         self.results.InsertColumn(1, "演唱或作者", width=210)
         self.results.InsertColumn(2, "专辑", width=240)
-        layout.Add(self.results, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
-        self.status = wx.StaticText(panel, label="输入名称搜索；回车或双击试听。")
+        online_layout.Add(self.results, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
+        self.online_panel.SetSizer(online_layout)
+        layout.Add(self.online_panel, 1, wx.EXPAND)
+        self.online_panel.Hide()
+        self.status = wx.StaticText(panel, label="选择在线音乐、本地音乐或收音机。")
         layout.Add(self.status, 0, wx.ALL, 10)
         actions = wx.BoxSizer(wx.HORIZONTAL)
         close = wx.Button(panel, wx.ID_CLOSE, "关闭")
@@ -309,9 +321,9 @@ class AudioMusicDialog(wx.Dialog):
         outer.Add(panel, 1, wx.EXPAND)
         self.SetSizer(outer)
         self._refresh_sources()
+        self.hub_list.Bind(wx.EVT_CHAR_HOOK, self._on_hub_key)
+        self.hub_list.Bind(wx.EVT_LISTBOX_DCLICK, lambda event: self._activate_hub())
         categories.Bind(wx.EVT_BUTTON, self._open_categories)
-        local_music.Bind(wx.EVT_BUTTON, self._open_local_music)
-        radio.Bind(wx.EVT_BUTTON, self._open_radio)
         artists.Bind(wx.EVT_BUTTON, self._open_artists)
         self.keyword.Bind(wx.EVT_TEXT_ENTER, self._search)
         self.results.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda event: self._activate_item())
@@ -322,8 +334,42 @@ class AudioMusicDialog(wx.Dialog):
         self.Bind(wx.EVT_CHAR_HOOK, self._on_dialog_key)
         close.Bind(wx.EVT_BUTTON, self._really_close)
         self.Bind(wx.EVT_CLOSE, self._on_close)
-        self.keyword.SetFocus()
+        self.hub_list.SetFocus()
         self.CentreOnParent()
+
+    def _on_hub_key(self, event):
+        key = event.GetKeyCode()
+        if key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and not event.HasAnyModifiers():
+            self._activate_hub()
+        elif key == wx.WXK_BACK and not event.HasAnyModifiers():
+            self._back()
+        else:
+            event.Skip()
+
+    def _activate_hub(self):
+        selected = self.hub_list.GetSelection()
+        if selected == 0:
+            self._show_online()
+        elif selected == 1:
+            self._open_local_music(None)
+        elif selected == 2:
+            self._open_radio(None)
+
+    def _show_online(self):
+        self._section = "online"
+        self.hub_list.Hide()
+        self.online_panel.Show()
+        self.main_panel.Layout()
+        self.keyword.SetFocus()
+        self.status.SetLabel("输入名称搜索；回车或双击试听。")
+
+    def _show_hub(self):
+        self._section = "hub"
+        self.online_panel.Hide()
+        self.hub_list.Show()
+        self.main_panel.Layout()
+        self.status.SetLabel("选择在线音乐、本地音乐或收音机。")
+        self.hub_list.SetFocus()
 
     def _on_list_key(self, event):
         if event.GetKeyCode() == wx.WXK_MENU or (event.GetKeyCode() == wx.WXK_F10 and event.ShiftDown()):
@@ -344,7 +390,11 @@ class AudioMusicDialog(wx.Dialog):
     def _show_song_menu(self, event):
         menu = wx.Menu()
         selected = self.results.GetFirstSelected() >= 0
-        if self.entries and self._parent_entry is not None:
+        has_more = self.entries and self._parent_entry is not None and (
+            self._parent_entry.kind != "artist_list"
+            or any(entry.kind == "more_artists" for entry in self.entries)
+        )
+        if has_more:
             item = menu.Append(wx.ID_ANY, "更多")
             menu.Bind(wx.EVT_MENU, lambda evt: self._more(), item)
         elif selected and self.songs:
@@ -370,6 +420,9 @@ class AudioMusicDialog(wx.Dialog):
         menu.Destroy()
 
     def _on_dialog_key(self, event):
+        if getattr(self, "_section", "online") == "hub" and event.GetKeyCode() in (wx.WXK_MENU, wx.WXK_F10):
+            event.Skip()
+            return
         if event.GetKeyCode() == wx.WXK_MENU or (event.GetKeyCode() == wx.WXK_F10 and event.ShiftDown()):
             self._show_song_menu(event)
             return
@@ -503,8 +556,9 @@ class AudioMusicDialog(wx.Dialog):
         for entry in entries:
             row = self.results.InsertItem(self.results.GetItemCount(), entry.name)
             self.results.SetItem(row, 1, entry.subtitle)
-        self.status.SetLabel(f"{label}：{len(entries)} 项。选中后按回车进入，退格返回。")
-        if entries:
+        count = sum(entry.kind != "more_artists" for entry in entries)
+        self.status.SetLabel(f"{label}：{count} 项。选中后按回车进入，退格返回。")
+        if entries and self._section == "online":
             self.results.Select(0)
             self.results.SetFocus()
 
@@ -523,7 +577,7 @@ class AudioMusicDialog(wx.Dialog):
             self.results.SetItem(row, 1, song.singer)
             self.results.SetItem(row, 2, song.album)
         self.status.SetLabel(f"找到 {len(songs)} 项。")
-        if songs:
+        if songs and self._section == "online":
             self.results.Select(0)
             self.results.SetFocus()
 
@@ -535,6 +589,9 @@ class AudioMusicDialog(wx.Dialog):
             self._audio(True)
             return
         entry = self.entries[index]
+        if entry.kind == "more_artists":
+            self._more()
+            return
         previous = self._snapshot()
         self.status.SetLabel(f"正在读取{entry.name}...")
         def done(result):
@@ -547,8 +604,11 @@ class AudioMusicDialog(wx.Dialog):
         self._run(lambda: browse_entry(entry), done)
 
     def _back(self):
-        if not self._history:
+        if self._section == "hub":
             self.Close()
+            return
+        if not self._history:
+            self._show_hub()
             return
         entries, songs, parent, label, selection = self._history.pop()
         if not label:
@@ -558,8 +618,8 @@ class AudioMusicDialog(wx.Dialog):
             self._view_label = ""
             self.results.DeleteAllItems()
             self.results.Disable()
-            self.status.SetLabel("已返回有声音乐首页；再按退格返回主界面。")
-            self.source_choice.SetFocus()
+            self.status.SetLabel("已返回在线音乐；再按退格返回有声音乐功能列表。")
+            self.keyword.SetFocus()
         elif entries:
             self._show_entries(entries, label, parent=parent)
         else:
@@ -576,14 +636,20 @@ class AudioMusicDialog(wx.Dialog):
         if parent is None or not self.entries:
             self.status.SetLabel("当前列表没有更多分类页。")
             return
-        offset = len(self.entries)
+        if parent.kind == "artist_list" and not any(entry.kind == "more_artists" for entry in self.entries):
+            self.status.SetLabel("没有更多歌手。")
+            return
+        loaded = [entry for entry in self.entries if entry.kind != "more_artists"]
+        offset = len(loaded)
         self.status.SetLabel("正在读取更多...")
         def done(result):
             _, items = result
-            if not items:
+            if not items or all(item.kind == "more_artists" for item in items):
+                if parent.kind == "artist_list":
+                    self._show_entries(loaded, self._view_label, parent=parent)
                 self.status.SetLabel("没有更多项目。")
                 return
-            self._show_entries(self.entries + items, self._view_label, parent=parent)
+            self._show_entries(loaded + items, self._view_label, parent=parent)
             self.results.Select(offset)
             self.results.EnsureVisible(offset)
         self._run(lambda: browse_entry(parent, offset), done)

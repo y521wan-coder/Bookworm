@@ -18,11 +18,14 @@ def test_music_and_radio_initial_keyboard_order(monkeypatch, tmp_path):
     monkeypatch.setattr(wx, "CallLater", Mock())
     monkeypatch.setattr(radio_gui.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
     with AudioMusicDialog(None) as music:
+        assert list(music.hub_list.GetStrings()) == ["在线音乐", "本地音乐", "收音机"]
+        assert music.hub_list.HasFocus()
+        music._show_online()
         controls = [c for c in music.keyword.GetParent().GetChildren()
                     if isinstance(c, (wx.TextCtrl, wx.Choice, wx.Button, wx.ListCtrl)) and c.IsEnabled()]
         assert controls[:2] == [music.keyword, music.source_choice]
         assert music.source_choice.GetStringSelection() == "全部来源（按顺序尝试）"
-        assert [c.GetLabel() for c in controls[2:]] == ["本地音乐", "收音机", "按分类浏览", "按歌手浏览", "关闭"]
+        assert [c.GetLabel() for c in controls[2:] if isinstance(c, wx.Button)] == ["按分类浏览", "按歌手浏览"]
         with radio_gui.RadioDialog(music) as dialog:
             controls = [c for c in dialog.keyword.GetParent().GetChildren() if not isinstance(c, wx.StaticText)]
             assert controls[:3] == [dialog.keyword, dialog.scope, dialog.results]

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import wx
 
 from bookworm import audio_music
 
@@ -20,6 +21,127 @@ def test_artist_browse_uses_real_unclassified_catalog(monkeypatch):
     assert requests_seen == [("artist/list", {"limit": 30, "offset": 30})]
     assert kind == "artists"
     assert artists == [audio_music.BrowseEntry("林俊杰", "artist", "3684", "605 首")]
+
+
+def test_artist_catalog_exposes_next_page_when_source_has_more(monkeypatch):
+    seen = []
+
+    def catalog(path, params=None):
+        seen.append(params)
+        return {"artists": [{"id": params["offset"] + i + 1, "name": f"歌手{i}"} for i in range(30)],
+                "more": params["offset"] < 60}
+
+    monkeypatch.setattr(audio_music, "_catalog_get", catalog)
+    listing = audio_music.BrowseEntry("歌手列表", "artist_list", "")
+    _, first = audio_music.browse_entry(listing)
+    _, second = audio_music.browse_entry(listing, offset=30)
+    _, last = audio_music.browse_entry(listing, offset=60)
+
+    assert [params["offset"] for params in seen] == [0, 30, 60]
+    assert len(first) == len(second) == 31
+    assert first[-1].kind == second[-1].kind == "more_artists"
+    assert len(last) == 30 and all(entry.kind == "artist" for entry in last)
+
+
+def test_music_hub_separates_online_controls_from_local_and_radio(monkeypatch):
+    app = wx.GetApp() or wx.App(False)
+    monkeypatch.setattr(audio_music, "MusicSources", lambda: SimpleNamespace(list=lambda: []))
+    monkeypatch.setattr(audio_music, "MusicLibrary", lambda: Mock())
+
+    with audio_music.AudioMusicDialog(None) as dialog:
+        dialog.Show()
+        assert list(dialog.hub_list.GetStrings()) == ["在线音乐", "本地音乐", "收音机"]
+        assert dialog.hub_list.IsShown() and not dialog.online_panel.IsShown()
+        assert dialog.hub_list.HasFocus()
+        dialog._activate_hub()
+        assert dialog._section == "online"
+        assert dialog.online_panel.IsShown() and not dialog.hub_list.IsShown()
+        assert dialog.keyword.GetParent() is dialog.online_panel
+        assert dialog.source_choice.GetParent() is dialog.online_panel
+        dialog._back()
+        assert dialog._section == "hub"
+        assert dialog.hub_list.IsShown() and dialog.hub_list.HasFocus()
+    app.ProcessPendingEvents()
+
+
+def test_music_hub_routes_three_entries_and_back_one_level():
+    dialog = SimpleNamespace(
+        hub_list=SimpleNamespace(GetSelection=lambda: 0),
+        _show_online=Mock(), _open_local_music=Mock(), _open_radio=Mock(),
+        _section="online", _history=[], _show_hub=Mock(), Close=Mock(),
+    )
+    audio_music.AudioMusicDialog._activate_hub(dialog)
+    dialog.hub_list.GetSelection = lambda: 1
+    audio_music.AudioMusicDialog._activate_hub(dialog)
+    dialog.hub_list.GetSelection = lambda: 2
+    audio_music.AudioMusicDialog._activate_hub(dialog)
+    dialog._show_online.assert_called_once_with()
+    dialog._open_local_music.assert_called_once_with(None)
+    dialog._open_radio.assert_called_once_with(None)
+
+    audio_music.AudioMusicDialog._back(dialog)
+    dialog._show_hub.assert_called_once_with()
+    dialog.Close.assert_not_called()
+    dialog._section = "hub"
+    audio_music.AudioMusicDialog._back(dialog)
+    dialog.Close.assert_called_once_with()
+
+
+def test_music_hub_enter_and_back_keys_follow_visible_level():
+    dialog = SimpleNamespace(_activate_hub=Mock(), _back=Mock())
+    event = Mock()
+    event.GetKeyCode.return_value = wx.WXK_RETURN
+    event.HasAnyModifiers.return_value = False
+    audio_music.AudioMusicDialog._on_hub_key(dialog, event)
+    dialog._activate_hub.assert_called_once_with()
+    event.GetKeyCode.return_value = wx.WXK_BACK
+    audio_music.AudioMusicDialog._on_hub_key(dialog, event)
+    dialog._back.assert_called_once_with()
+
+
+def test_online_root_back_returns_to_hub_after_nested_list():
+    dialog = SimpleNamespace(
+        _section="online", _history=[([], [], None, "", -1)],
+        entries=[object()], songs=[object()], _parent_entry=object(), _view_label="歌手列表",
+        results=Mock(), status=Mock(), keyword=Mock(),
+        _show_hub=Mock(), Close=Mock(),
+    )
+    audio_music.AudioMusicDialog._back(dialog)
+    assert dialog._history == []
+    assert dialog.entries == dialog.songs == []
+    dialog.keyword.SetFocus.assert_called_once_with()
+    dialog._show_hub.assert_not_called()
+    audio_music.AudioMusicDialog._back(dialog)
+    dialog._show_hub.assert_called_once_with()
+    dialog.Close.assert_not_called()
+
+
+def test_more_artists_row_appends_next_page_without_entering_artist(monkeypatch):
+    first = [audio_music.BrowseEntry(f"歌手{i}", "artist", str(i)) for i in range(30)]
+    more = audio_music.BrowseEntry("加载更多歌手...", "more_artists", "")
+    next_page = [audio_music.BrowseEntry(f"歌手{i}", "artist", str(i)) for i in range(30, 60)]
+    offsets = []
+
+    def browse(entry, offset=0):
+        offsets.append(offset)
+        return "artists", next_page
+
+    monkeypatch.setattr(audio_music, "browse_entry", browse)
+    shown = Mock()
+    dialog = SimpleNamespace(
+        entries=first + [more], songs=[],
+        results=Mock(GetFirstSelected=lambda: 30),
+        _parent_entry=audio_music.BrowseEntry("歌手列表", "artist_list", ""),
+        _view_label="歌手列表", status=Mock(), _more=None, _show_entries=shown,
+    )
+    dialog._more = lambda: audio_music.AudioMusicDialog._more(dialog)
+    dialog._run = lambda work, done: done(work())
+
+    audio_music.AudioMusicDialog._activate_item(dialog)
+
+    assert offsets == [30]
+    assert shown.call_args.args[0] == first + next_page
+    dialog.results.Select.assert_called_once_with(30)
 
 
 def test_artist_button_opens_catalog_list_without_gender_groups(monkeypatch):

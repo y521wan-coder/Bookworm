@@ -7,7 +7,7 @@ from pathlib import Path
 
 import wx
 
-from bookworm.feedback_sounds import custom_path
+from bookworm.feedback_sounds import custom_path, enabled_settings_path
 
 def downloader_executable():
     if getattr(sys, "frozen", False):
@@ -24,6 +24,7 @@ def open_download_converter(parent):
         env = os.environ.copy()
         env["BOOKWORM_DOWNLOAD_COMPLETE_WAV"] = str(custom_path("downloader_complete"))
         env["BOOKWORM_DOWNLOAD_FAILURE_WAV"] = str(custom_path("downloader_failure"))
+        env["BOOKWORM_SOUND_SETTINGS"] = str(enabled_settings_path())
         env.pop("BOOKWORM_MAIN_WINDOW_HANDLE", None)
         env.pop("BOOKWORM_MAIN_PROCESS_ID", None)
         get_handle = getattr(parent, "GetHandle", None)

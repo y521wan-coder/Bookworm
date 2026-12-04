@@ -43,6 +43,36 @@ public sealed class TaskCompletionNotifierTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void DownloadSounds_AreOffUntilTheirIndividualSettingsAreEnabled()
+    {
+        var sound = typeof(MainForm).Assembly.GetType("AccessibleVideoToText.App.ToolboxSound")!;
+        var isEnabled = sound.GetMethod("IsEnabled", BindingFlags.Public | BindingFlags.Static)!;
+        var directory = Path.Combine(Path.GetTempPath(), "AccessibleVideoToText.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "sound_effects_enabled.json");
+        var previous = Environment.GetEnvironmentVariable("BOOKWORM_SOUND_SETTINGS");
+        try
+        {
+            Environment.SetEnvironmentVariable("BOOKWORM_SOUND_SETTINGS", path);
+            Assert.AreEqual(false, isEnabled.Invoke(null, ["downloader_complete"]));
+            File.WriteAllText(path, "{\"downloader_complete\": true}");
+            Assert.AreEqual(true, isEnabled.Invoke(null, ["downloader_complete"]));
+            Assert.AreEqual(false, isEnabled.Invoke(null, ["downloader_failure"]));
+            File.WriteAllText(path, "{\"downloader_failure\": true}");
+            Assert.AreEqual(false, isEnabled.Invoke(null, ["downloader_complete"]));
+            Assert.AreEqual(true, isEnabled.Invoke(null, ["downloader_failure"]));
+            File.WriteAllText(path, "invalid");
+            Assert.AreEqual(false, isEnabled.Invoke(null, ["downloader_failure"]));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BOOKWORM_SOUND_SETTINGS", previous);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void DownloadAndPostProcessing_NotifyOnlyAfterWholeTaskEnds()
     {
         var count = 0;

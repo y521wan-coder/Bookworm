@@ -1,5 +1,8 @@
 from pathlib import Path
 from random import Random
+import sys
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,6 +13,14 @@ from bookworm import local_music, media_player
 from bookworm.local_music import LocalMusicDialog, list_local_tracks, play_order, schedule_minutes
 from bookworm.media_player import MediaPlayerDialog
 from bookworm.gui.book_viewer.menubar import MenubarProvider
+
+
+def wait_for_player(app, dialog):
+    deadline = time.monotonic() + 3
+    while dialog.player is None and time.monotonic() < deadline:
+        app.ProcessPendingEvents()
+        time.sleep(.01)
+    assert dialog.player is not None
 
 
 def test_local_tracks_use_first_level_and_natural_order(tmp_path):
@@ -197,6 +208,7 @@ def test_shared_player_starts_duration_timer_after_play_and_stops_it_on_close(tm
     call_later = Mock(return_value=timer)
     monkeypatch.setattr(media_player.wx, "CallLater", call_later)
     with MediaPlayerDialog(None, tmp_path / "第一集.mp4", pause_after_minutes=7) as dialog:
+        wait_for_player(app, dialog)
         call_later.assert_called_once_with(420_000, dialog._pause_at_limit)
         event = Mock()
         dialog._close(event)
@@ -216,6 +228,7 @@ def test_player_alt_f4_keeps_playback_and_timer_until_explicit_close(tmp_path, m
     owner.background_window = Mock(return_value=True)
     owner.hide_to_tray = Mock()
     dialog = MediaPlayerDialog(owner, tmp_path / "第一集.mp4", pause_after_minutes=7)
+    wait_for_player(app, dialog)
     close_event = Mock()
     close_event.CanVeto.return_value = True
     dialog._close(close_event)
@@ -237,6 +250,11 @@ def test_player_status_owns_keyboard_controls_without_close_button(tmp_path, mon
     player.volume_change.return_value = 55
     monkeypatch.setattr(media_player, "LibVlcPlayer", lambda *_args: player)
     with MediaPlayerDialog(None, tmp_path / "第一集.mp4") as dialog:
+        wait_for_player(app, dialog)
+        if sys.platform == "win32":
+            accessible = dialog.status.GetAccessible()
+            assert accessible.GetRole(0) == (wx.ACC_OK, wx.ROLE_SYSTEM_CLIENT)
+            assert not accessible.GetState(0)[1] & wx.ACC_STATE_SYSTEM_READONLY
         controls = dialog.status.GetParent().GetChildren()
         assert not any(isinstance(control, wx.Button) for control in controls)
         dialog.Show()
@@ -256,6 +274,94 @@ def test_player_status_owns_keyboard_controls_without_close_button(tmp_path, mon
         assert "暂停播放" in offered
         assert "音量增加" in offered
         assert "停止并关闭播放器" in offered
+    app.ProcessPendingEvents()
+
+
+def test_player_window_remains_responsive_while_vlc_starts(tmp_path, monkeypatch):
+    app = wx.GetApp() or wx.App(False)
+    release = threading.Event()
+    started = threading.Event()
+    player = Mock(closed=False)
+    player.Load.return_value = player.Play.return_value = True
+    call_later = Mock(return_value=Mock())
+    monkeypatch.setattr(media_player.wx, "CallLater", call_later)
+
+    def slow_player(*_args):
+        started.set()
+        assert release.wait(3)
+        return player
+
+    monkeypatch.setattr(media_player, "LibVlcPlayer", slow_player)
+    with MediaPlayerDialog(None, tmp_path / "001.mp3", pause_after_minutes=7) as dialog:
+        assert started.wait(1)
+        assert dialog.player is None
+        assert dialog.status.GetLabel() == "正在加载：001.mp3"
+        call_later.assert_not_called()
+        dialog.Show()
+        dialog.focus_background_controls()
+        assert dialog.status.HasFocus()
+        release.set()
+        wait_for_player(app, dialog)
+        assert dialog.status.GetLabel() == "正在播放：001.mp3"
+        call_later.assert_called_once_with(420_000, dialog._pause_at_limit)
+    app.ProcessPendingEvents()
+
+
+def test_closing_player_during_startup_discards_late_engine(tmp_path, monkeypatch):
+    app = wx.GetApp() or wx.App(False)
+    release = threading.Event()
+    started = threading.Event()
+    player = Mock(closed=False)
+    player.Load.return_value = player.Play.return_value = True
+
+    def slow_player(*_args):
+        started.set()
+        assert release.wait(3)
+        return player
+
+    monkeypatch.setattr(media_player, "LibVlcPlayer", slow_player)
+    dialog = MediaPlayerDialog(None, tmp_path / "001.mp3")
+    assert started.wait(1)
+    dialog._stop_and_close()
+    release.set()
+    deadline = time.monotonic() + 3
+    while not player.close.called and time.monotonic() < deadline:
+        app.ProcessPendingEvents()
+        time.sleep(.01)
+    player.close.assert_called_once()
+    player.Load.assert_not_called()
+    player.Play.assert_not_called()
+
+
+def test_hiding_player_during_startup_keeps_pending_playback(tmp_path, monkeypatch):
+    app = wx.GetApp() or wx.App(False)
+    release = threading.Event()
+    started = threading.Event()
+    player = Mock(closed=False)
+    player.Load.return_value = player.Play.return_value = True
+
+    def slow_player(*_args):
+        started.set()
+        assert release.wait(3)
+        return player
+
+    monkeypatch.setattr(media_player, "LibVlcPlayer", slow_player)
+    owner = wx.Frame(None)
+    owner.background_window = Mock(return_value=True)
+    owner.hide_to_tray = Mock()
+    dialog = MediaPlayerDialog(owner, tmp_path / "001.mp3")
+    assert started.wait(1)
+    close_event = Mock()
+    close_event.CanVeto.return_value = True
+    dialog._close(close_event)
+    close_event.Veto.assert_called_once()
+    assert not dialog._closing
+    release.set()
+    wait_for_player(app, dialog)
+    player.Play.assert_called_once()
+    player.close.assert_not_called()
+    dialog._stop_and_close()
+    owner.Destroy()
     app.ProcessPendingEvents()
 
 

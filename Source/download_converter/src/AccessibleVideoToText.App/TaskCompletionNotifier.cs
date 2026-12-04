@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Media;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 
 namespace AccessibleVideoToText.App;
 
@@ -52,6 +53,23 @@ public sealed class TaskCompletionNotifier(Action play, Action? playFailure = nu
 internal static class ToolboxSound
 {
     private const uint SoundFilename = 0x20000, SoundAsync = 1, SoundNoDefault = 2;
+
+    public static bool IsEnabled(string cue)
+    {
+        var path = Environment.GetEnvironmentVariable("BOOKWORM_SOUND_SETTINGS");
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+        try
+        {
+            using var settings = JsonDocument.Parse(File.ReadAllText(path));
+            return settings.RootElement.ValueKind == JsonValueKind.Object &&
+                settings.RootElement.TryGetProperty(cue, out var enabled) &&
+                enabled.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     // Reopen the override for each task, so import and restore take effect immediately.
     public static bool TryPlay(string variable)
@@ -108,6 +126,7 @@ internal static class CompletionSound
 
     public static void Play()
     {
+        if (!ToolboxSound.IsEnabled("downloader_complete")) return;
         try { if (!ToolboxSound.TryPlay("BOOKWORM_DOWNLOAD_COMPLETE_WAV")) player.Value.Play(); }
         catch (Exception)
         {
@@ -168,6 +187,7 @@ internal static class FailureSound
 
     public static void Play()
     {
+        if (!ToolboxSound.IsEnabled("downloader_failure")) return;
         try { if (!ToolboxSound.TryPlay("BOOKWORM_DOWNLOAD_FAILURE_WAV")) player.Value.Play(); }
         catch (Exception)
         {

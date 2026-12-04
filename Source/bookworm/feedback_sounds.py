@@ -1,6 +1,7 @@
 """Play the user-approved short cues without changing an operation's result."""
 
 import os
+import json
 import subprocess
 import tempfile
 import wave
@@ -31,6 +32,8 @@ CUES = {
     "wechat_started": "20_微信助手已启动.wav",
     "book_sources_imported": "21_书源导入完成.wav",
     "ai_sent": "22_DeepSeek发送成功.wav",
+    "downloader_failure": "23_下载工具任务失败.wav",
+    "application_exit": "24_飞船工具箱退出.wav",
 }
 
 _FLAGS = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
@@ -45,23 +48,75 @@ READING_CUES = {
 }
 CUE_LABELS = {
     **{key: Path(filename).stem.split("_", 1)[1] for key, filename in CUES.items()},
-    "downloader_failure": "下载工具任务失败",
     **READING_CUES,
 }
+CUE_LABELS = {name: CUE_LABELS[name] for name in (
+    "ebook_success", "ebook_failure", "music_success", "music_failure",
+    "downloader_complete", "task_failure", "forum_post_success",
+    "forum_post_failure", "forum_reply_success", "forum_reply_failure",
+    "forum_checkin_success", "recording_start", "recording_pause",
+    "recording_resume", "recording_saved", "ai_answer", "ai_timeout",
+    "wechat_started", "book_sources_imported", "ai_sent",
+    "downloader_failure", "ready", "close_document", "navigation",
+    "structured_navigation", "pagination", "image", "section_start",
+    "section_end", "pinning", "has_note", "clipboard", "invalid",
+    "ocr_start", "ocr_end", "application_exit",
+)}
 
 
 def default_path(name):
     if name in READING_CUES:
         return app_path("resources", "soundfiles", f"{name}.wav")
-    if name in ("downloader_complete", "downloader_failure"):
-        from bookworm.download_converter import downloader_executable
-
-        success = name == "downloader_complete"
-        bundled = downloader_executable().with_name("任务结束.wav" if success else "任务失败.wav")
-        if bundled.is_file():
-            return bundled
-        name = "downloader_complete" if success else "task_failure"
     return app_path("resources", "feedback", CUES[name])
+
+
+def enabled_settings_path():
+    return data_path("config", "sound_effects_enabled.json")
+
+
+def _enabled_names(*, strict=False):
+    path = enabled_settings_path()
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(value, dict) or any(
+            key not in CUE_LABELS or flag is not True for key, flag in value.items()
+        ):
+            raise ValueError("音效启用设置格式无效")
+        return set(value)
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError) as error:
+        if strict:
+            raise ValueError(f"无法读取音效启用设置：{error}") from error
+        return set()
+
+
+def is_enabled(name):
+    if name not in CUE_LABELS:
+        raise KeyError(name)
+    return name in _enabled_names()
+
+
+def set_enabled(name, enabled):
+    if name not in CUE_LABELS:
+        raise KeyError(name)
+    names = _enabled_names(strict=True)
+    if enabled:
+        names.add(name)
+    else:
+        names.discard(name)
+    destination = enabled_settings_path()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=destination.parent, suffix=".json",
+        delete=False,
+    ) as stream:
+        temporary = Path(stream.name)
+        json.dump({key: True for key in CUE_LABELS if key in names}, stream)
+    try:
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def custom_path(name):
@@ -102,10 +157,15 @@ def import_cue(name, source):
         temporary.unlink(missing_ok=True)
 
 
-def play_cue(name, *, wait=False):
+def play_cue(name, *, wait=False, force=False):
     try:
+        if not force and not is_enabled(name):
+            return
+        path = cue_path(name)
+        if path is None:
+            return
         flags = _FLAGS & ~winsound.SND_ASYNC if wait else _FLAGS
-        winsound.PlaySound(str(cue_path(name)), flags)
+        winsound.PlaySound(str(path), flags)
     except (OSError, RuntimeError):
         # A missing or unavailable sound must never turn success into failure.
         pass

@@ -85,6 +85,9 @@ class ForumPost:
     links: tuple[ForumLink, ...]
     reply_url: str = ""
     edit_url: str = ""
+    web_url: str = ""
+    reading_text: str | None = None
+    content_only_text: str | None = None
 
 
 def _post_author(heading):
@@ -105,6 +108,38 @@ def _post_label(post, index, show_floor_labels):
 
 def _show_floor_labels():
     return config.conf is None or config.conf["zdsr_forum"]["show_floor_labels"]
+
+
+def _post_reading_text(post):
+    if (config.conf is not None
+            and config.conf["zdsr_forum"]["read_posts_without_quotes"]
+            and post.reading_text is not None):
+        return post.reading_text
+    return post.text
+
+
+def _clean_post_text(message):
+    """Keep the author's own words, omitting quoted replies and app signatures."""
+    clean = BeautifulSoup(str(message), "lxml")
+    for quoted in clean.select("blockquote, .quote"):
+        quoted.decompose()
+    text = clean.get_text("\n", strip=True).strip()
+    return re.sub(r"(?:^|\n)来自\s*[:：]?\s*[^\n]{1,40}\s*$", "", text).strip()
+
+
+def _content_only_text(message):
+    """Remove forum and client footers from the list's author-and-body view."""
+    text = _clean_post_text(message)
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        line = line.strip()
+        source_at = line.find("本楼来自")
+        edit_at = re.search(r"本帖由.{1,80}在\d{4}-\d{2}-\d{2}.*编辑\s*$", line)
+        if source_at >= 0 or edit_at is not None:
+            return "\n".join(lines[:index] + [line[:source_at if source_at >= 0 else edit_at.start()]]).strip()
+        if re.fullmatch(r"来自[^。！？?!，,;；]{0,30}", line):
+            return "\n".join(lines[:index]).strip()
+    return text
 
 
 def _thread_list_label(row, title):
@@ -162,12 +197,12 @@ def make_forum_menu(page, kind, home=None):
             for label in FORUM_SECTIONS[kind]
         )
         title = kind
-    return ForumPage(title, "上下方向键选择，回车进入。", page.url, links)
+    return ForumPage(title, "", page.url, links)
 
 
 def make_personal_menu(page):
     return ForumPage(
-        "个人中心", "上下方向键选择，回车进入。", page.url,
+        "个人中心", "", page.url,
         tuple(_find_named_link(label, page) for label in PERSONAL_ITEMS),
     )
 
@@ -433,12 +468,20 @@ class ZdsrForumClient:
                     author_url = cls._same_origin_url(author_link["href"], response.url)
                     if author_url:
                         post_links.append(ForumLink("查看作者资料", author_url))
+            anchor = heading.get("id", "") if heading else ""
+            if not re.fullmatch(r"post_meta_\d+", anchor):
+                anchor = message.get("id", "")
+            if not re.fullmatch(r"message_\d+|post_meta_\d+", anchor):
+                anchor = ""
             posts.append(ForumPost(
                 heading=heading.get_text(" ", strip=True) if heading else f"{len(posts) + 1}楼",
                 text=message.get_text("\n", strip=True),
                 links=tuple(post_links),
                 reply_url=reply_url,
                 edit_url=edit_url,
+                web_url=urlunparse(urlparse(response.url)._replace(fragment=anchor)),
+                reading_text=_clean_post_text(message),
+                content_only_text=_content_only_text(message),
             ))
         for element in main.select("script, style, noscript"):
             element.decompose()
@@ -486,6 +529,42 @@ class ZdsrForumClient:
             self.authenticated = False
             raise ForumLoginError("登录状态已失效，请重新登录。")
         return self.parse_page(response)
+
+    def fetch_all_thread_posts(self, url, progress=None):
+        """Read every current page of one thread in floor order."""
+        if not is_thread_url(url):
+            raise ForumError("只能展开主题的全部楼层。")
+        parsed = urlparse(url)
+        base_query = [(key, value) for key, value in parse_qsl(parsed.query) if key != "page"]
+        first_url = urlunparse(parsed._replace(query=urlencode(base_query), fragment=""))
+        first = self.fetch(first_url)
+        last_page = max((
+            int(value)
+            for link in first.links
+            if urlparse(link.url).path == urlparse(first.url).path
+            for value in parse_qs(urlparse(link.url).query).get("page", [])
+            if value.isdigit()
+        ), default=1)
+        posts = list(first.posts)
+        seen = {urlparse(post.web_url).fragment for post in posts
+                if urlparse(post.web_url).fragment}
+        if progress:
+            progress(1, last_page)
+        for number in range(2, last_page + 1):
+            query = urlencode([*base_query, ("page", str(number))])
+            page = self.fetch(urlunparse(parsed._replace(query=query, fragment="")))
+            if urlparse(page.url).path != urlparse(first.url).path or not page.posts:
+                raise ForumError(f"主题第{number}页没有读到楼层，全部楼层尚未载入。")
+            for post in page.posts:
+                anchor = urlparse(post.web_url).fragment
+                if anchor and anchor in seen:
+                    continue
+                posts.append(post)
+                if anchor:
+                    seen.add(anchor)
+            if progress:
+                progress(number, last_page)
+        return ForumPage(first.title, first.text, first.url, (), tuple(posts))
 
     def reply_to_post(self, reply_url, message):
         """Submit a reply through the selected floor's own form action."""
@@ -674,7 +753,12 @@ class ZdsrForumClient:
             action = self._same_origin_url(form["action"], form_page.url)
             if not re.fullmatch(r"/attendance-post-uid-\d+-version-2\.0\.htm", urlparse(action or "").path):
                 raise ForumError("签到表单地址异常，已取消提交。")
-            response = self.session.post(action, timeout=REQUEST_TIMEOUT)
+            # The site's attendance form uses fetch(GET ?format=json), not a
+            # form POST. Match its request and result contract.
+            response = self.session.get(
+                action + "?format=json", timeout=REQUEST_TIMEOUT,
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            )
             response.raise_for_status()
         except requests.RequestException as exc:
             raise ForumError("签到请求失败，请到签到页面检查结果，避免重复提交。") from exc
@@ -683,6 +767,13 @@ class ZdsrForumClient:
         except ValueError:
             result = None
         if isinstance(result, dict):
+            if str(result.get("code")) == "0":
+                return "签到成功。"
+            if result.get("code") is not None:
+                message = str(result.get("msg") or "签到未成功。")
+                if any(word in message for word in ("已经签到", "已签到", "签到过了")):
+                    return "今天已签到。"
+                raise ForumError(message)
             if result.get("status") == 1:
                 return "签到成功。"
             raise ForumError(str(result.get("message") or "签到未成功。"))
@@ -695,10 +786,10 @@ class ZdsrForumClient:
         self.session.close()
 
     def download_post_audio(self, url, referer=FORUM_URL):
-        """Download an embedded audio stream for the system's default player."""
+        """Download an embedded HTTP(S) audio stream for the shared player."""
         parsed = urlparse(url)
-        if parsed.scheme != "https" or not parsed.hostname:
-            raise ForumError("音乐地址必须是 HTTPS 链接。")
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            raise ForumError("音乐地址必须是有效的 HTTP 或 HTTPS 链接。")
         extension = Path(parsed.path).suffix.lower()
         if extension not in (".mp3", ".m4a", ".wav", ".ogg", ".flac", ".wma", ".aac"):
             extension = ".mp3"
@@ -714,7 +805,16 @@ class ZdsrForumClient:
                 url, timeout=(10, 45), stream=True,
                 headers={"Referer": referer, "User-Agent": "Mozilla/5.0"},
             ) as response:
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError as exc:
+                    if response.status_code in (404, 410):
+                        raise ForumError(
+                            f"帖子中的音乐链接已失效（HTTP {response.status_code}），请发帖者更新地址。"
+                        ) from exc
+                    raise ForumError(f"音乐地址请求失败（HTTP {response.status_code}）。") from exc
+                if urlparse(response.url).scheme not in ("http", "https"):
+                    raise ForumError("音乐地址重定向到了不支持的链接。")
                 content_type = response.headers.get("Content-Type", "").lower()
                 if not (content_type.startswith("audio/") or content_type.startswith("application/octet-stream")):
                     raise ForumError("该地址返回的不是音频文件。")
@@ -743,8 +843,10 @@ class ZdsrForumDialog(wx.Dialog):
         )
         self.client = client or ZdsrForumClient()
         self._closed = False
+        self._auto_login_pending = False
         self._operation_id = 0
         self._loading_from_list = False
+        self._loading_all_pages = False
         self._history = []
         self._page = None
         self._home_page = None
@@ -857,7 +959,9 @@ class ZdsrForumDialog(wx.Dialog):
         outer.Add(self.browser_panel, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
 
         self.status = wx.StaticText(panel, label="请输入争渡论坛账号和密码。")
+        self.status.SetCanFocus(True)
         self.status.SetName("争渡论坛状态")
+        set_reading_role(self.status, wx.ROLE_SYSTEM_CLIENT, suppress_readonly=True)
         outer.Add(self.status, 0, wx.EXPAND | wx.ALL, 12)
         close_button = wx.Button(panel, wx.ID_CLOSE, "关闭")
         outer.Add(
@@ -914,6 +1018,7 @@ class ZdsrForumDialog(wx.Dialog):
         self.password.SetValue(password)
         self.remember.SetValue(True)
         self.status.SetLabel("正在使用已保存的账号自动登录...")
+        self._auto_login_pending = True
         wx.CallAfter(self._start_login, True)
 
     def _set_busy(self, busy, message, *, keep_list_focus=False):
@@ -965,6 +1070,9 @@ class ZdsrForumDialog(wx.Dialog):
             return
         remember = self.remember.GetValue()
         operation_id = self._next_operation()
+        # Keep focus on the loading status while login controls are disabled.
+        # Otherwise Windows briefly sends it to the only enabled Close button.
+        self.status.SetFocusFromKbd()
         self._set_busy(True, "正在登录争渡论坛...")
 
         def worker():
@@ -1000,6 +1108,7 @@ class ZdsrForumDialog(wx.Dialog):
     ):
         if not self._is_current(operation_id):
             return
+        self._auto_login_pending = False
         if not remember:
             self.password.SetValue("")
         self.login_panel.Hide()
@@ -1023,6 +1132,7 @@ class ZdsrForumDialog(wx.Dialog):
     def _finish_error(self, operation_id, error, automatic=False):
         if not self._is_current(operation_id):
             return
+        self._auto_login_pending = False
         self._set_busy(False, str(error))
         if automatic and isinstance(error, ForumLoginError):
             with contextlib.suppress(CredentialStorageError):
@@ -1042,7 +1152,7 @@ class ZdsrForumDialog(wx.Dialog):
         self.post_link_list.Clear()
         self.post_link_list.Hide()
         has_topic_list = any(is_thread_url(link.url) for link in page.links)
-        show_page_text = not page.posts and not has_topic_list
+        show_page_text = bool(page.text.strip()) and not page.posts and not has_topic_list
         self.page_text.Show(show_page_text)
         self.link_list.Show(True)
         self.link_list.SetName("帖子" if page.posts else "论坛项目")
@@ -1050,8 +1160,18 @@ class ZdsrForumDialog(wx.Dialog):
         self.page_text.SetValue(page.text if show_page_text else "")
         self.page_text.SetInsertionPoint(0)
         summary_limit = 256 if self._post_view_mode == "classic" else 120
-        show_floor_labels = _show_floor_labels()
-        post_labels = [f"{_post_label(post, index, show_floor_labels)}：{post.text[:summary_limit]}" for index, post in enumerate(page.posts)]
+        forum_settings = config.conf["zdsr_forum"] if config.conf is not None else None
+        content_only = forum_settings is not None and forum_settings.get("list_author_and_content_only", False)
+        show_floor_labels = _show_floor_labels() and not content_only
+        clean_reading = forum_settings is not None and forum_settings["read_posts_without_quotes"]
+        show_full_posts = content_only or clean_reading or self._post_view_mode == "full"
+        post_labels = [
+            f"{_post_label(post, index, show_floor_labels)}："
+            f"{text if show_full_posts else text[:summary_limit]}"
+            for index, post in enumerate(page.posts)
+            for text in ((post.content_only_text if post.content_only_text is not None else post.text)
+                         if content_only else _post_reading_text(post),)
+        ]
         labels = post_labels + [link.list_label or link.label for link in page.links]
         if page.posts and is_thread_url(page.url):
             labels.append("回复帖子")
@@ -1081,7 +1201,7 @@ class ZdsrForumDialog(wx.Dialog):
         selected = self.link_list.GetSelection()
         if self._page and 0 <= selected < len(self._page.posts):
             post = self._page.posts[selected]
-            self.page_text.SetValue(f"{_post_label(post, selected, _show_floor_labels())}：{post.text}")
+            self.page_text.SetValue(f"{_post_label(post, selected, _show_floor_labels())}：{_post_reading_text(post)}")
             self.page_text.SetName("帖子正文")
             self.page_text.SetInsertionPoint(0)
             self.post_link_list.Set([link.label for link in post.links])
@@ -1154,6 +1274,10 @@ class ZdsrForumDialog(wx.Dialog):
             return
         if self.browser_panel.IsShown() and modifiers == wx.MOD_ALT:
             if key in (ord("Z"), ord("z")):
+                if self._loading_all_pages:
+                    self._next_operation()
+                    self._loading_all_pages = False
+                    self._set_busy(False, "已返回论坛首页。")
                 self._history.clear()
                 self._show_page(make_forum_menu(self._home_page, "home"), menu_kind="home")
                 return
@@ -1277,14 +1401,28 @@ class ZdsrForumDialog(wx.Dialog):
             return
         self._load_page(link.url, add_history=True)
 
-    def _load_page(self, url, add_history, menu_kind=None):
+    def _load_page(self, url, add_history, menu_kind=None, focus_post_url=""):
         operation_id = self._next_operation()
         previous = (self._page, self._menu_kind, self.link_list.GetSelection())
-        self._set_busy(True, "正在读取争渡论坛页面...", keep_list_focus=True)
+        all_pages = (is_thread_url(url) and config.conf is not None
+                     and config.conf["zdsr_forum"]["show_all_thread_posts"])
+        self._loading_all_pages = all_pages
+        if all_pages and not self.link_list.HasFocus():
+            self.status.SetFocusFromKbd()
+        self._set_busy(True, "正在读取主题全部楼层..." if all_pages else "正在读取争渡论坛页面...",
+                       keep_list_focus=True)
 
         def worker():
             try:
-                page = self.client.fetch(url)
+                if all_pages:
+                    page = self.client.fetch_all_thread_posts(
+                        url,
+                        progress=lambda current, total: wx.CallAfter(
+                            self._show_all_pages_progress, operation_id, current, total
+                        ),
+                    )
+                else:
+                    page = self.client.fetch(url)
             except Exception as exc:
                 wx.CallAfter(self._finish_page_error, operation_id, exc)
             else:
@@ -1294,13 +1432,19 @@ class ZdsrForumDialog(wx.Dialog):
                     page,
                     previous if add_history else None,
                     menu_kind,
+                    focus_post_url,
                 )
 
         threading.Thread(target=worker, name="zdsr-forum-page", daemon=True).start()
 
-    def _finish_page(self, operation_id, page, previous, menu_kind=None):
+    def _show_all_pages_progress(self, operation_id, current, total):
+        if self._is_current(operation_id) and self._loading_all_pages:
+            self.status.SetLabel(f"正在读取主题全部楼层：第{current}页，共{total}页。")
+
+    def _finish_page(self, operation_id, page, previous, menu_kind=None, focus_post_url=""):
         if not self._is_current(operation_id):
             return
+        self._loading_all_pages = False
         if previous is not None:
             self._history.append(previous)
         if menu_kind == "home":
@@ -1318,7 +1462,9 @@ class ZdsrForumDialog(wx.Dialog):
         else:
             page = prioritize_forum_topics(page)
             self._visited_pages[page.url] = page
-        self._show_page(page, menu_kind=menu_kind)
+        selection = next((index for index, post in enumerate(page.posts)
+                          if focus_post_url and post.web_url == focus_post_url), 0)
+        self._show_page(page, menu_kind=menu_kind, selection=selection)
         self._set_busy(False, "页面已读取。上下方向键选择链接，回车打开。")
         self._focus_page_content()
         if is_thread_url(page.url):
@@ -1347,6 +1493,7 @@ class ZdsrForumDialog(wx.Dialog):
     def _finish_page_error(self, operation_id, error):
         if not self._is_current(operation_id):
             return
+        self._loading_all_pages = False
         self._set_busy(False, str(error))
         if isinstance(error, ForumLoginError):
             self.browser_panel.Hide()
@@ -1357,6 +1504,12 @@ class ZdsrForumDialog(wx.Dialog):
         wx.MessageBox(str(error), "争渡论坛", wx.OK | wx.ICON_ERROR, self)
 
     def _on_back(self, _event):
+        if getattr(self, "_loading_all_pages", False):
+            self._next_operation()
+            self._loading_all_pages = False
+            self._set_busy(False, "已返回当前页面。")
+            self._focus_page_content()
+            return
         if self._reading_full_post:
             self._return_to_post_list()
             self.status.SetLabel("已返回本主题的楼层列表。")
@@ -1437,6 +1590,38 @@ class ZdsrForumDialog(wx.Dialog):
             if reading:
                 self._show_selected_post()
 
+    def _toggle_read_posts_without_quotes(self):
+        setting = config.conf["zdsr_forum"]
+        setting["read_posts_without_quotes"] = not setting["read_posts_without_quotes"]
+        config.save()
+        if self._page is not None:
+            selected = self.link_list.GetSelection()
+            reading = self._reading_full_post
+            self._show_page(self._page, self._menu_kind, selected)
+            if reading:
+                self._show_selected_post()
+
+    def _toggle_list_author_and_content_only(self):
+        setting = config.conf["zdsr_forum"]
+        setting["list_author_and_content_only"] = not setting["list_author_and_content_only"]
+        config.save()
+        if self._page is not None:
+            selected = self.link_list.GetSelection()
+            reading = self._reading_full_post
+            self._show_page(self._page, self._menu_kind, selected)
+            if reading:
+                self._show_selected_post()
+
+    def _toggle_show_all_thread_posts(self):
+        setting = config.conf["zdsr_forum"]
+        setting["show_all_thread_posts"] = not setting["show_all_thread_posts"]
+        config.save()
+        if self._page is not None and is_thread_url(self._page.url):
+            selected = self.link_list.GetSelection()
+            post_url = self._page.posts[selected].web_url if 0 <= selected < len(self._page.posts) else ""
+            url = self._page.url if setting["show_all_thread_posts"] or not post_url else post_url.split("#", 1)[0]
+            self._load_page(url, add_history=False, focus_post_url=post_url)
+
     def _on_menu(self, _event):
         menu = wx.Menu()
         account = menu.Append(wx.ID_ANY, "登录注册或更换账号")
@@ -1459,13 +1644,24 @@ class ZdsrForumDialog(wx.Dialog):
         settings = wx.Menu()
         classic = settings.AppendRadioItem(wx.ID_ANY, "楼层列表：较长摘要")
         listing = settings.AppendRadioItem(wx.ID_ANY, "楼层列表：简短摘要")
-        (classic if self._post_view_mode == "classic" else listing).Check(True)
+        full = settings.AppendRadioItem(wx.ID_ANY, "楼层列表：完整正文")
+        {"classic": classic, "list": listing, "full": full}[self._post_view_mode].Check(True)
         settings.Bind(wx.EVT_MENU, lambda event: self._set_post_view_mode("classic"), classic)
         settings.Bind(wx.EVT_MENU, lambda event: self._set_post_view_mode("list"), listing)
+        settings.Bind(wx.EVT_MENU, lambda event: self._set_post_view_mode("full"), full)
         settings.AppendSeparator()
         floor_labels = settings.AppendCheckItem(wx.ID_ANY, "显示楼层、沙发和地板")
         floor_labels.Check(config.conf["zdsr_forum"]["show_floor_labels"])
         settings.Bind(wx.EVT_MENU, lambda event: self._toggle_floor_labels(), floor_labels)
+        clean_reading = settings.AppendCheckItem(wx.ID_ANY, "逐楼阅读：不读引用和来源")
+        clean_reading.Check(config.conf["zdsr_forum"]["read_posts_without_quotes"])
+        settings.Bind(wx.EVT_MENU, lambda event: self._toggle_read_posts_without_quotes(), clean_reading)
+        content_only = settings.AppendCheckItem(wx.ID_ANY, "楼层列表只读作者和正文")
+        content_only.Check(config.conf["zdsr_forum"]["list_author_and_content_only"])
+        settings.Bind(wx.EVT_MENU, lambda event: self._toggle_list_author_and_content_only(), content_only)
+        all_posts = settings.AppendCheckItem(wx.ID_ANY, "自动展开主题全部楼层")
+        all_posts.Check(config.conf["zdsr_forum"]["show_all_thread_posts"])
+        settings.Bind(wx.EVT_MENU, lambda event: self._toggle_show_all_thread_posts(), all_posts)
         escape = settings.AppendCheckItem(wx.ID_ANY, "按 Esc 关闭论坛")
         escape.Check(config.conf["zdsr_forum"]["escape_closes"])
         settings.Bind(wx.EVT_MENU, lambda event: self._toggle_escape_closes(), escape)
@@ -1491,9 +1687,11 @@ class ZdsrForumDialog(wx.Dialog):
     def _finish_forum_action(self, operation_id, result, current_url, method):
         if not self._is_current(operation_id):
             return
-        if method == "check_in":
+        if method == "check_in" and result == "签到成功。":
             play_cue("forum_checkin_success")
         self._set_busy(False, result)
+        if method == "check_in":
+            wx.MessageBox(result, "争渡论坛", wx.OK | wx.ICON_INFORMATION, self)
         self._load_page(current_url, add_history=False, menu_kind=self._menu_kind)
 
     def _finish_forum_action_error(self, operation_id, error, method):
@@ -1634,19 +1832,26 @@ class ZdsrForumDialog(wx.Dialog):
         if selected == wx.NOT_FOUND or self._page is None:
             return
         menu = wx.Menu()
-        open_item = menu.Append(wx.ID_ANY, "打开所选内容\tEnter")
-        menu.Bind(wx.EVT_MENU, self._on_open_link, open_item)
         if selected < len(self._page.posts):
-            title = self._page.posts[selected].heading
-            body = self._page.posts[selected].text
-            url = self._page.url
+            post = self._page.posts[selected]
+            body = post.text
+            url = post.web_url or self._page.url
+            browser = menu.Append(wx.ID_ANY, "用默认浏览器打开网页")
+            menu.Bind(wx.EVT_MENU, self._open_selected_post_in_browser, browser)
+            copy_items = (("复制内容", body), ("复制网址", url))
         elif selected < len(self._page.posts) + len(self._page.links):
             link = self._page.links[selected - len(self._page.posts)]
             title, body, url = link.label, link.label, link.url
+            open_item = menu.Append(wx.ID_ANY, "打开所选内容\tEnter")
+            menu.Bind(wx.EVT_MENU, self._on_open_link, open_item)
+            copy_items = (("复制标题", title), ("复制内容", body), ("复制网址", url))
         else:
             title, body, url = "回复帖子", "", self._page.url
+            open_item = menu.Append(wx.ID_ANY, "打开所选内容\tEnter")
+            menu.Bind(wx.EVT_MENU, self._on_open_link, open_item)
+            copy_items = (("复制标题", title), ("复制内容", body), ("复制网址", url))
         menu.AppendSeparator()
-        for label, value in (("复制标题", title), ("复制内容", body), ("复制网址", url)):
+        for label, value in copy_items:
             item = menu.Append(wx.ID_ANY, label)
             menu.Bind(wx.EVT_MENU, lambda event, text=value: self._copy_text(text), item)
         if selected < len(self._page.posts) and self._page.posts[selected].reply_url:
@@ -1664,6 +1869,12 @@ class ZdsrForumDialog(wx.Dialog):
             menu.Bind(wx.EVT_MENU, lambda event: self._toggle_favorite(), favorite)
         self.link_list.PopupMenu(menu)
         menu.Destroy()
+
+    def _open_selected_post_in_browser(self, _event=None):
+        selected = self.link_list.GetSelection()
+        if self._page and 0 <= selected < len(self._page.posts):
+            post = self._page.posts[selected]
+            wx.LaunchDefaultBrowser(post.web_url or self._page.url)
 
     def _on_reply_to_selected_post(self, _event):
         selected = self.link_list.GetSelection()
@@ -1730,6 +1941,7 @@ class ZdsrForumDialog(wx.Dialog):
         previous = (self._page, self._menu_kind, self.link_list.GetSelection())
         operation_id = self._next_operation()
         self._set_busy(True, "正在保存修改...")
+        show_all = config.conf["zdsr_forum"]["show_all_thread_posts"]
 
         def worker():
             try:
@@ -1737,6 +1949,11 @@ class ZdsrForumDialog(wx.Dialog):
             except Exception as exc:
                 wx.CallAfter(self._finish_new_thread_error, operation_id, exc)
             else:
+                if show_all and is_thread_url(page.url):
+                    # An edit is already saved; a later read failure must not
+                    # report that saving failed or invite a duplicate submit.
+                    with contextlib.suppress(Exception):
+                        page = self.client.fetch_all_thread_posts(page.url)
                 wx.CallAfter(self._finish_new_thread, operation_id, page, previous)
 
         threading.Thread(target=worker, name="zdsr-forum-edit", daemon=True).start()
@@ -1776,6 +1993,7 @@ class ZdsrForumDialog(wx.Dialog):
             return
         operation_id = self._next_operation()
         self._set_busy(True, "正在发送回复...")
+        show_all = config.conf["zdsr_forum"]["show_all_thread_posts"]
 
         def worker():
             try:
@@ -1783,11 +2001,17 @@ class ZdsrForumDialog(wx.Dialog):
             except Exception as exc:
                 wx.CallAfter(self._finish_reply, operation_id, None, exc)
             else:
-                wx.CallAfter(self._finish_reply, operation_id, page, None)
+                all_pages_failed = False
+                if show_all:
+                    try:
+                        page = self.client.fetch_all_thread_posts(page.url)
+                    except Exception:
+                        all_pages_failed = True
+                wx.CallAfter(self._finish_reply, operation_id, page, None, all_pages_failed)
 
         threading.Thread(target=worker, name="zdsr-forum-reply", daemon=True).start()
 
-    def _finish_reply(self, operation_id, page, error):
+    def _finish_reply(self, operation_id, page, error, all_pages_failed=False):
         if not self._is_current(operation_id):
             return
         self._set_busy(False, "回复已提交。" if error is None else str(error))
@@ -1797,6 +2021,8 @@ class ZdsrForumDialog(wx.Dialog):
             if page.posts:
                 self.link_list.SetSelection(len(page.posts) - 1)
                 self.link_list.SetFocus()
+            if all_pages_failed:
+                self.status.SetLabel("回复已提交，全部楼层暂未载入；可刷新主题重试。")
         else:
             play_cue("forum_reply_failure")
             wx.MessageBox(str(error), "指定回复", wx.OK | wx.ICON_ERROR, self)
@@ -1909,4 +2135,6 @@ def open_forum(view):
         dialog = view._forum_window = ZdsrForumDialog(view)
     dialog.Show()
     dialog.Raise()
+    if getattr(dialog, "_auto_login_pending", False) is True:
+        dialog.status.SetFocusFromKbd()
     return True
